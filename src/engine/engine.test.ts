@@ -138,6 +138,17 @@ describe('office flow without Gemini Nano', () => {
     expect(leaked(TENANCY_SECRETS, bodies)).toEqual([]);
   });
 
+  it('allows contract amounts and clause numbers in an office memo, but not statute citations', async () => {
+    const e = make();
+    await e.lockLocally({ mode: 'OFFICE', text: TENANCY });
+    e.buildPayloadPreview();
+    const fine = { ...office, summary: 'Rent of N2,400,000 under section 3 of this agreement.' };
+    replies = [JSON.stringify(fine)];
+    expect(await e.runCloudAudit()).toEqual({ status: 'done', report: fine });
+    replies = [JSON.stringify({ ...office, summary: 'Void under section 22 of the Land Use Act.' }), JSON.stringify(office)];
+    expect(await e.runCloudAudit()).toEqual({ status: 'done', report: office });
+  });
+
   it('reports a rejected request without throwing', async () => {
     const e = make();
     await e.lockLocally({ mode: 'OFFICE', text: TENANCY });
@@ -300,6 +311,38 @@ describe('field flow, offline, no Gemini Nano', () => {
     replies = [JSON.stringify(field)];
     expect((await e.runCloudAudit()).status).toBe('done');
     expect(synced).toHaveLength(1);
+  });
+
+  it('warns when an item is in both the form and the notes', async () => {
+    const run = async (notes: string) => (await make().lockLocally({ mode: 'FIELD', fieldForm: { claimants: [{ ...SITE.claimants[0], notes }] } })).checklist.map((c) => c.id);
+    expect(await run('45 mature cocoa')).toContain('repeated-[CLAIMANT_01]');
+    expect(await run('44 mature cocoa')).not.toContain('repeated-[CLAIMANT_01]');
+  });
+
+  it.each([
+    ['an amount', 'Pay \u20A612,000 per tree.'],
+    ['an amount in words', 'Total is 480,000 naira.'],
+    ['a statutory citation', 'See section 29 of the Land Use Act.'],
+    ['a law report citation', 'Land Use Act, Cap L5 LFN 2004.'],
+  ])('rejects a field report that states %s', async (_n, summary) => {
+    const e = make();
+    await e.lockLocally({ mode: 'FIELD', fieldForm: SITE });
+    e.buildPayloadPreview();
+    replies = [JSON.stringify({ ...field, summary }), JSON.stringify(field)];
+    expect(await e.runCloudAudit()).toEqual({ status: 'done', report: field });
+    expect(bodies).toHaveLength(2);
+    replies = [JSON.stringify({ ...field, summary }), JSON.stringify({ ...field, summary })];
+    const out = await e.runCloudAudit();
+    expect(out.status === 'done' && out.report.summary).toContain('Needs manual review');
+  });
+
+  it('sends the inventory, the local breakdown and the checklist, masked', async () => {
+    const e = make();
+    const lock = await e.lockLocally({ mode: 'FIELD', fieldForm: SITE });
+    const p = JSON.parse(e.buildPayloadPreview().payloadJson) as { inventory: { claimants: object[] }; compensation: object; checklist: object[] };
+    expect(p.inventory.claimants).toHaveLength(3);
+    expect(p.compensation).toEqual(lock.compensation);
+    expect(p.checklist).toHaveLength(lock.checklist.filter((c) => c.id !== 'rules-only').length);
   });
 
   it('keeps a claimant whose name is made of ordinary words', async () => {

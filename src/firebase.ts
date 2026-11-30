@@ -8,9 +8,9 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 
-const env = import.meta.env;
+export { CLOUD_MODEL } from './config/aiConfig';
 
-export const CLOUD_MODEL: string = env.VITE_CLOUD_MODEL || 'gemini-3.5-flash-lite';
+const env = import.meta.env;
 
 export interface FirebaseServices {
   app: FirebaseApp;

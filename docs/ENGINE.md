@@ -54,6 +54,40 @@ LandVault does not rely on the mode alone:
 - The token map, unmask choices and queue live in IndexedDB. Document text is not stored.
 - Firestore gets a record only after the user confirms a send, and only if it passes a scan that ignores unmask choices.
 
+## Valuation
+
+All arithmetic is local TypeScript in integer kobo, rounded once at the end. No AI is involved.
+
+- Building: floor area × base rate for the type × wall × roof × ceiling × floor × openings × condition.
+- Tree: number of stands × rate per stand × maturity.
+- Crop: hectares or stands × the matching rate × maturity.
+
+Maturity factors are 0.25 (seedling), 0.60 (immature) and 1.00 (mature). Condition factors are 1.00 (good), 0.75 (fair)
+and 0.45 (dilapidated). Every figure is in `src/data/sampleRates.ts`.
+**SAMPLE RATES — Not an official statutory schedule.** The rates and density limits are invented for the demo.
+
+An item is valued only when every detail is recorded. Anything else is left out, listed in the checklist, and counted
+under the total in the Excel schedule.
+
+## Excel schedule
+
+`exportExcel({ view })` builds an .xlsx file in the browser with SheetJS 0.20.3, installed from its official CDN.
+It has a master schedule, a buildings sheet, and a trees and crops sheet. Totals are live formulas. The masked view
+holds tokens only and can be shared. The real view restores names on this device and is for the firm's own file.
+Neither is uploaded or synced.
+
+## Cloud model
+
+`gemini-3.5-flash-lite` through the Gemini Developer API, set in `src/config/aiConfig.ts` and overridden by
+`VITE_CLOUD_MODEL`.
+
+## Legal
+
+In general terms, when land is revoked for public purposes under the Land Use Act, compensation covers unexhausted
+improvements such as buildings, economic trees and crops. The cloud model is told not to state rates, statutory
+amounts or citations, and replies that do are rejected. Output is a draft for a registered estate surveyor and valuer
+or a lawyer to review. This tool does not provide legal advice.
+
 ## Limits
 
 - Rules can miss names and places, and may mask ordinary words. The user reviews the masked text before sending.
