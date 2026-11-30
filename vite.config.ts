@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -24,5 +25,10 @@ export default defineConfig({
       },
     }),
   ],
-  test: { environment: 'node', include: ['src/**/*.test.ts'], passWithNoTests: true },
+  test: {
+    environment: 'node',
+    include: ['src/**/*.test.ts'],
+    // Test the SDK's browser build: it is the one that has the on-device adapter.
+    alias: { 'firebase/ai': fileURLToPath(new URL('./node_modules/@firebase/ai/dist/esm/index.esm.js', import.meta.url)) },
+  },
 });

@@ -4,6 +4,7 @@ import {
   InferenceSource,
   type AI,
   type GenerativeModel,
+  type Schema,
 } from 'firebase/ai';
 import type { Backend, MaskedText, ModelStatus } from './contract';
 
@@ -98,14 +99,54 @@ export class OnDeviceOnly {
   }
 }
 
+/**
+ * PREFER_ON_DEVICE on masked text. Cloud fallback is opt-in: while a document is
+ * being locked the user has not reviewed the masking or seen the preview, so the
+ * caller must leave it off, and the SDK endpoint is blocked.
+ */
+export class PreferOnDevice {
+  readonly #ai: AI;
+
+  constructor(ai: AI) {
+    this.#ai = ai;
+  }
+
+  async generate(
+    prompt: MaskedText,
+    options: { responseConstraint?: object; cloudFallback?: { model: string; offline: boolean } } = {},
+  ): Promise<ModelReply> {
+    const fallback = options.cloudFallback && !options.cloudFallback.offline ? options.cloudFallback : undefined;
+    if (!fallback && (await readModelStatus()) !== 'ready') throw new OnDeviceUnavailableError();
+    const model = getGenerativeModel(
+      this.#ai,
+      {
+        mode: InferenceMode.PREFER_ON_DEVICE,
+        onDeviceParams: {
+          createOptions: { ...languageOptions },
+          ...(options.responseConstraint ? { promptOptions: { responseConstraint: options.responseConstraint } } : {}),
+        },
+        ...(fallback ? { inCloudParams: { model: fallback.model } } : {}),
+      },
+      fallback ? {} : { baseUrl: BLOCKED_ENDPOINT },
+    );
+    return generate(model, prompt);
+  }
+}
+
 /** Reaches the cloud, so it accepts MaskedText only. */
 export class CloudOnly {
   readonly #model: GenerativeModel;
 
-  constructor(ai: AI, modelName: string) {
+  constructor(ai: AI, modelName: string, options: { systemInstruction?: string; responseSchema?: Schema } = {}) {
     this.#model = getGenerativeModel(ai, {
       mode: InferenceMode.ONLY_IN_CLOUD,
-      inCloudParams: { model: modelName },
+      inCloudParams: {
+        model: modelName,
+        ...(options.systemInstruction ? { systemInstruction: options.systemInstruction } : {}),
+        ...(options.responseSchema
+          ? { generationConfig: { responseMimeType: 'application/json', responseSchema: options.responseSchema } }
+          : {}),
+      },
     });
   }
 
