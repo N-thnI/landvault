@@ -50,7 +50,7 @@ export function officeChecklist(masked: MaskedText): ChecklistItem[] {
   return items;
 }
 
-export interface ClaimantFacts extends Pick<ClaimantResult, 'rejected' | 'conflictingArea'> {
+export interface ClaimantFacts extends Pick<ClaimantResult, 'rejected' | 'conflictingArea' | 'repeated'> {
   phone: boolean;
 }
 
@@ -99,6 +99,7 @@ export function fieldChecklist(
     if (halfBuildings > 0) add('specs', `${halfBuildings} building(s) left out of the valuation because specs are missing or unclear`, 'missing');
     const halfPlants = (fact?.rejected.trees ?? 0) + (fact?.rejected.crops ?? 0);
     if (halfPlants > 0) add('rows', `${halfPlants} tree or crop row(s) left out of the valuation because a value is missing or invalid`, 'missing');
+    if (fact?.repeated) add('repeated', `${fact.repeated} item(s) appear in both the form and the notes and are counted twice. Remove one if they are the same.`, 'warning');
     if (unread.length > 0) add('unparsed', `${unread.length} note line(s) need manual entry`, 'warning');
     for (const d of densityWarnings(c)) add(`density-${d.key}`, d.label, 'warning');
   }

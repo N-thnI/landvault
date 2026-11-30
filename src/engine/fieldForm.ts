@@ -56,6 +56,8 @@ export interface ClaimantResult {
   /** Form rows left out of the valuation because something is missing or invalid. */
   rejected: { buildings: number; trees: number; crops: number };
   conflictingArea: boolean;
+  /** Items that look the same in the form and in the notes. Both are counted. */
+  repeated: number;
 }
 
 /** Validated form rows first, then the shorthand parser on the masked notes. */
@@ -78,6 +80,12 @@ export function structureClaimant(
   const area = formArea ?? notes.landAreaSqm;
   const plotToken = tokenFor(plotRef(c) ?? '');
   const gpsToken = tokenFor(c.gps ?? '');
+  const buildings = valid(c.buildings, (r) => building.safeParse(r).data, 'buildings');
+  const trees = valid(c.trees, (r) => tree.safeParse(r).data, 'trees');
+  const crops = valid(c.crops, (r) => crop.safeParse(r).data, 'crops');
+  const key = (row: object) => JSON.stringify(Object.entries(row).filter(([k]) => k !== 'id').sort());
+  const inForm = new Set([...buildings, ...trees, ...crops].map(key));
+  const repeated = [...notes.buildings, ...notes.trees, ...notes.crops].filter((row) => inForm.has(key(row))).length;
   return {
     claimant: {
       token,
@@ -86,12 +94,13 @@ export function structureClaimant(
       ...(plotToken ? { plotToken } : {}),
       ...(gpsToken ? { gpsToken } : {}),
       beaconTokens: [...new Set([...beaconRefs(c).flatMap((b) => tokenFor(b) ?? []), ...notes.beaconTokens])],
-      buildings: [...valid(c.buildings, (r) => building.safeParse(r).data, 'buildings'), ...notes.buildings],
-      trees: [...valid(c.trees, (r) => tree.safeParse(r).data, 'trees'), ...notes.trees],
-      crops: [...valid(c.crops, (r) => crop.safeParse(r).data, 'crops'), ...notes.crops],
+      buildings: [...buildings, ...notes.buildings],
+      trees: [...trees, ...notes.trees],
+      crops: [...crops, ...notes.crops],
     },
     unparsed: notes.unparsed,
     rejected,
+    repeated,
     conflictingArea: formArea !== undefined && notes.landAreaSqm !== undefined && formArea !== notes.landAreaSqm,
   };
 }

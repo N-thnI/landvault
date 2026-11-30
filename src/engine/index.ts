@@ -19,6 +19,7 @@ import type {
   VaultState,
 } from './contract';
 import { formText, knownEntities, structureClaimant } from './fieldForm';
+import { excelFileName, exportWorkbook } from './excelExport';
 import { parseFile } from './fileParser';
 import { VOCABULARY } from './labels';
 import { OnDeviceOnly, PreferOnDevice, readModelStatus } from './hybridAi';
@@ -88,6 +89,7 @@ class Engine implements LandVaultEngine {
 
   #lock: LockResult | undefined;
   #preview: string | undefined;
+  #leftOut = 0;
   #jobs: StoredJob[] = [];
   #simulated = false;
   #downloading = false;
@@ -187,7 +189,7 @@ class Engine implements LandVaultEngine {
       const r = structureClaimant(c, token, (v) => this.#vault.tokenFor(v), this.#vault.mask(c.notes));
       inventory.claimants.push(r.claimant);
       r.unparsed.forEach((line) => unread(token, line));
-      facts.set(token, { rejected: r.rejected, conflictingArea: r.conflictingArea, phone: Boolean(c.phone?.trim()) });
+      facts.set(token, { rejected: r.rejected, conflictingArea: r.conflictingArea, repeated: r.repeated, phone: Boolean(c.phone?.trim()) });
       const parts = nameParts(stripTitles(c.name));
       if (parts.some((p) => seen.has(p))) shared = true;
       parts.forEach((p) => seen.add(p));
@@ -195,6 +197,8 @@ class Engine implements LandVaultEngine {
     for (const line of this.#vault.mask(extra ?? '').split('\n').filter((l) => l.trim())) unread('', line.trim());
     await cleanUnparsed(inventory, this.#prefer, this.#telemetry, this.isOffline());
     const compensation = computeCompensation(inventory);
+    const rejected = [...facts.values()].reduce((n, r) => n + r.rejected.buildings + r.rejected.trees + r.rejected.crops, 0);
+    this.#leftOut = rejected + inventory.unparsedLines.length + form.claimants.length - people.length;
     const checklist = this.#recordChecklist(this.#vault.maskedText, () =>
       fieldChecklist(inventory, facts, shared, form.claimants.length - people.length),
     );
@@ -439,9 +443,16 @@ class Engine implements LandVaultEngine {
 
   // --- Field schedule ---
 
-  /** STUB until the Excel step. */
-  exportExcel(): Promise<{ blob: Blob; fileName: string }> {
-    return Promise.reject(new Error('Excel export is not ready yet.'));
+  async exportExcel({ view }: { view: 'REAL' | 'MASKED' }): Promise<{ blob: Blob; fileName: string }> {
+    const lock = this.#lock;
+    if (!lock?.inventory || !lock.compensation) throw new Error('Lock the field form before exporting.');
+    const blob = await exportWorkbook({
+      inventory: lock.inventory,
+      compensation: lock.compensation,
+      leftOut: this.#leftOut,
+      show: view === 'REAL' ? (token) => this.#vault.rehydrate(token) : (token) => token,
+    });
+    return { blob, fileName: excelFileName(view, new Date()) };
   }
 
   getShorthandTips(): string[] {

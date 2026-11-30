@@ -182,7 +182,7 @@ describe('computeCompensation', () => {
 
 describe('fieldChecklist', () => {
   const ids = (c: Claimant, unparsed: string[] = [], rejected = { buildings: 0, trees: 0, crops: 0 }) =>
-    fieldChecklist({ claimants: [c], unparsedLines: unparsed.map((line) => ({ claimantToken: A, line })) }, new Map([[A, { phone: true, rejected, conflictingArea: false }]]), false, 0);
+    fieldChecklist({ claimants: [c], unparsedLines: unparsed.map((line) => ({ claimantToken: A, line })) }, new Map([[A, { phone: true, rejected, conflictingArea: false, repeated: 0 }]]), false, 0);
   const complete = claimant({ beaconTokens: ['[BEACON_01]'], gpsToken: '[GPS_01]', landAreaSqm: 10_000, trees: [tree()] });
 
   it('is quiet when nothing is missing', () => expect(ids(complete)).toEqual([]));
