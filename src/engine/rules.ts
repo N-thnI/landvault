@@ -255,6 +255,39 @@ function cleanName(value: string): { value: string; offset: number } | undefined
   return isGenericPhrase(out) ? undefined : { value: out, offset: start };
 }
 
+/** Words that, filling a whole line in capitals, are a heading. None is a likely name, so "Grant" is not here. */
+const HEADING_WORDS: ReadonlySet<string> = new Set(
+  'terms conditions covenants particulars recitals execution schedule details description obligations definitions and of the'.split(' '),
+);
+
+/** A name never runs on into a heading made only of known heading words, such as "TERMS AND CONDITIONS". */
+function cutAtHeading(value: string, text: string, start: number): string {
+  for (const m of value.matchAll(/[ \t]*\r?\n[ \t]*/g)) {
+    const line = text.slice(start + m.index + m[0].length).split(/\r?\n/, 1)[0].trim();
+    const words = wordsOf(line);
+    if (words.length > 0 && line === line.toUpperCase() && words.every((w) => HEADING_WORDS.has(w.toLowerCase()))) return value.slice(0, m.index);
+  }
+  return value;
+}
+
+/**
+ * "Babatunde Okafor and Palmview Ltd" is a person and a company. Both parts stay masked.
+ * "Okafor and Sons Ltd" is one company.
+ */
+function splitParties(value: string): { type: EntityType; value: string; offset: number }[] {
+  for (const m of value.matchAll(/\s+and\s+/g)) {
+    const left = value.slice(0, m.index);
+    const at = m.index + m[0].length;
+    const right = value.slice(at);
+    const words = wordsOf(left);
+    const person = words.length > 1 && words.some((w) => GIVEN_NAMES.has(w.toLowerCase())) && !words.some((w) => SUFFIXES.includes(w.toLowerCase()));
+    if (person && !isGenericPhrase(right)) {
+      return [{ type: 'PERSON', value: left, offset: 0 }, ...splitParties(right).map((p) => ({ ...p, offset: p.offset + at }))];
+    }
+  }
+  return [{ type: 'COMPANY', value, offset: 0 }];
+}
+
 /** Deterministic detection. Matches never cross a bracketed token. */
 export function detect(text: string): RuleMatch[] {
   const found: (RuleMatch & { order: number })[] = [];
@@ -264,6 +297,7 @@ export function detect(text: string): RuleMatch[] {
       let value = m[group];
       let start = m.indices![group]![0];
       if (rule.name) {
+        value = cutAtHeading(value, text, start);
         const c = cleanName(value);
         if (!c) continue;
         value = c.value;
@@ -275,15 +309,18 @@ export function detect(text: string): RuleMatch[] {
       // Skip anything inside a token such as [PLOT_REF_01].
       const open = text.lastIndexOf('[', start);
       if (open !== -1 && /^\[[A-Z_]+_\d+\]/.test(text.slice(open)) && text.indexOf(']', open) >= start) continue;
-      found.push({
-        type: rule.type,
-        value: trimmed,
-        start,
-        end: start + trimmed.length,
-        confidence: rule.confidence,
-        order,
-        ...(rule.claimant ? { claimant: true } : {}),
-      });
+      const parts = rule.type === 'COMPANY' ? splitParties(trimmed) : [{ type: rule.type, value: trimmed, offset: 0 }];
+      for (const p of parts) {
+        found.push({
+          type: p.type,
+          value: p.value,
+          start: start + p.offset,
+          end: start + p.offset + p.value.length,
+          confidence: rule.confidence,
+          order,
+          ...(rule.claimant ? { claimant: true } : {}),
+        });
+      }
     }
   });
   // Longest first, then most confident. A shorter match that only partly overlaps is

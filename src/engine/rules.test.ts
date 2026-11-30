@@ -76,3 +76,28 @@ describe('detect', () => {
     expect(detect('Claimant 2: Zubelum Arodiogbu')[0]).toMatchObject({ value: 'Zubelum Arodiogbu', claimant: true });
   });
 });
+
+describe('name boundaries', () => {
+  const of = (text: string) => detect(text).map((m) => [m.type, m.value]);
+
+  it('does not run a name into a heading', () => {
+    expect(of('in the name of Babatunde Olorunfemi\nTERMS AND CONDITIONS\n1. RENT: subject to the terms')).toEqual([['PERSON', 'Babatunde Olorunfemi']]);
+  });
+
+  it('still masks a capitalised surname on the next line', () => {
+    expect(of('Chief Babatunde\nOLORUNFEMI\nsigned')[0][1]).toContain('OLORUNFEMI');
+    expect(of('Chief Babatunde Ade\nGRANT\nsigned')[0][1]).toContain('GRANT');
+  });
+
+  it.each([' ', '\n'])('separates a person from a company joined by "and"', (gap) => {
+    expect(of('Deed between Babatunde Olorunfemi and' + gap + 'Palmview Estates Nig Ltd, affecting')).toEqual([
+      ['PERSON', 'Babatunde Olorunfemi'],
+      ['COMPANY', 'Palmview Estates Nig Ltd'],
+    ]);
+  });
+
+  it('keeps a company whose own name has "and" in it', () => {
+    expect(of('paid to Okafor and Sons Ltd today')).toEqual([['COMPANY', 'Okafor and Sons Ltd']]);
+    expect(of('paid to Emeka Okafor and Sons Ltd today')).toEqual([['COMPANY', 'Emeka Okafor and Sons Ltd']]);
+  });
+});
