@@ -7,13 +7,17 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "samples": "node scripts/generate-samples.mjs",
+    "predev": "npm run samples",
+    "prebuild": "npm run samples"
   },
   "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
     "firebase": "^13.4.0",
     "idb": "^8.0.4",
+    "lucide-react": "^1.84.0",
     "mammoth": "^1.13.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
@@ -28,6 +32,8 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "docx": "^9.16.2",
+    "pdf-lib": "^1.17.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",

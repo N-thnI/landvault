@@ -1,1 +1,85 @@
 @import "tailwindcss";
+
+@layer base {
+  button:not(:disabled),
+  [role='button'] {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-teal-700);
+    outline-offset: 2px;
+  }
+}
+
+.pill-flash {
+  animation: pill-flash 700ms ease-out;
+}
+@keyframes pill-flash {
+  from {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-teal-700) 30%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+  }
+}
+
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  body,
+  body > #root > div {
+    background: white !important;
+  }
+  .print-area tfoot {
+    display: table-row-group; /* otherwise the total repeats on every page */
+  }
+  .print-area tbody tr:has(> th) {
+    break-after: avoid;
+  }
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .no-print {
+    display: none !important;
+  }
+  main > div {
+    display: block !important;
+  }
+  .print-area {
+    display: block !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+  .print-area table {
+    font-size: 8.5pt;
+  }
+  .print-area tr {
+    break-inside: avoid;
+  }
+  .watermark {
+    display: block;
+    position: fixed;
+    top: 40%;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 110pt;
+    font-weight: 700;
+    color: rgb(15 118 110 / 0.09);
+    transform: rotate(-30deg);
+    pointer-events: none;
+  }
+}
