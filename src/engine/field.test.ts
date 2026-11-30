@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_RATES } from '../data/sampleRates';
 import { computeCompensation } from './compensation';
-import type { InventoryItem, MaskedText } from './contract';
+import type { MaskedText } from './contract';
+import type { InventoryItem } from './legacyField';
 import { isScanned, parseFile } from './fileParser';
 import { parseNotes, SHORTHAND_TIPS } from './tasks/structureField';
 

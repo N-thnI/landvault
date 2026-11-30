@@ -48,27 +48,23 @@ export function officeChecklist(masked: MaskedText): ChecklistItem[] {
 
 export function fieldChecklist(
   inventory: FieldInventory,
-  facts: { token: string; gps: boolean; phone: boolean }[],
+  missingPhone: ReadonlySet<string>,
   sharedNames: boolean,
   unnamed: number,
 ): ChecklistItem[] {
   const items: ChecklistItem[] = [];
-  const add = (id: string, label: string, severity: Severity) => items.push({ id, label, severity });
+  const add = (id: string, label: string, severity: Severity, claimantToken?: string) =>
+    items.push({ id, label, severity, ...(claimantToken ? { claimantToken } : {}) });
   for (const c of inventory.claimants) {
-    const fact = facts.find((f) => f.token === c.token);
-    if (c.beaconTokens.length === 0) add(`beacon-${c.token}`, `${c.token}: no beacon recorded`, 'missing');
-    if (c.plotSizeHa === undefined) add(`plot-${c.token}`, `${c.token}: plot size not recorded`, 'missing');
-    if (!fact?.gps) add(`gps-${c.token}`, `${c.token}: GPS not recorded`, 'warning');
-    if (!fact?.phone) add(`phone-${c.token}`, `${c.token}: no phone recorded`, 'info');
-    if (!inventory.items.some((i) => i.claimantToken === c.token)) add(`items-${c.token}`, `${c.token}: no crops or structures recorded`, 'missing');
+    const t = c.token;
+    if (c.beaconTokens.length === 0) add(`beacon-${t}`, `${t}: no beacon recorded`, 'missing', t);
+    if (c.landAreaSqm === undefined) add(`area-${t}`, `${t}: land area not recorded`, 'missing', t);
+    if (!c.gpsToken) add(`gps-${t}`, `${t}: GPS not recorded`, 'warning', t);
+    if (missingPhone.has(t)) add(`phone-${t}`, `${t}: no phone recorded`, 'info', t);
+    if (c.buildings.length + c.trees.length + c.crops.length === 0) add(`items-${t}`, `${t}: no buildings, trees or crops recorded`, 'missing', t);
   }
-  inventory.items.forEach((i, n) => {
-    const plant = i.kind === 'TREE' || i.kind === 'CROP';
-    if (plant && !i.maturity) add(`maturity-${n}`, `${i.claimantToken}: ${i.name} maturity not recorded, so it is valued at zero`, 'missing');
-    if (i.count === undefined && i.areaSqm === undefined) add(`quantity-${n}`, `${i.claimantToken}: ${i.name} quantity not recorded`, 'missing');
-  });
   if (unnamed > 0) add('unnamed', `${unnamed} form row(s) with no claimant name were left out`, 'missing');
-  if (sharedNames) add('shared-names', 'Two claimants share a name. Use full names or C1, C2 in the notes, and check who owns each item.', 'warning');
+  if (sharedNames) add('shared-names', 'Two claimants share a name. Check who owns each item.', 'warning');
   if (inventory.unparsedLines.length) add('unparsed', `${inventory.unparsedLines.length} note line(s) need manual entry`, 'warning');
   return items;
 }

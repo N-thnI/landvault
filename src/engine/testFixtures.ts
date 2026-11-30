@@ -1,5 +1,14 @@
 // Fictional people, places and numbers. Used by tests and the dev-only spike page.
-import type { FieldFormInput } from './contract';
+import type { ClaimantInput, FieldFormInput } from './contract';
+
+const claimant = (c: Partial<ClaimantInput> & { id: string; name: string }): ClaimantInput => ({
+  beaconIds: [],
+  buildings: [],
+  trees: [],
+  crops: [],
+  notes: '',
+  ...c,
+});
 
 export const TENANCY = `TENANCY AGREEMENT
 
@@ -38,27 +47,41 @@ export const TENANCY_SECRETS = [
 
 export const SITE: FieldFormInput = {
   claimants: [
-    { name: 'Chief Emeka Okafor', phone: '08031234567', plotSizeHa: 0.1, beacons: 'SC/1234, SC/1235', gps: '6.45123, 3.39456' },
-    { name: 'Mrs Ngozi Balogun', phone: '08055550101', plotSizeHa: 0.4, beacons: 'PB 45', gps: '6.45200, 3.39500' },
-    { name: 'Alhaji Musa Danladi', plotSizeHa: 0.25 },
+    claimant({
+      id: 'row-Emeka',
+      name: 'Chief Emeka Okafor',
+      phone: '08031234567',
+      familyOrCommunity: 'Umuoma village',
+      plotNumber: '45',
+      beaconIds: ['SC/1234', 'SC/1235'],
+      gps: '6.45123, 3.39456',
+      landAreaSqm: 1000,
+      landUse: 'MIXED',
+      titleOrTenureNote: 'C of O No. LS/D/4471/2016, bought from Sunrise Farms Limited',
+      buildings: [
+        {
+          id: 'b-Okafor', buildingType: 'BUNGALOW', floorAreaSqm: 120, wall: 'SANDCRETE_PLASTERED', roof: 'LONG_SPAN_ALUMINIUM',
+          ceiling: 'PVC', floor: 'TILES', openings: 'STEEL_AND_ALUMINIUM', condition: 'GOOD',
+        },
+      ],
+      trees: [{ id: 't1', species: 'COCOA', count: 45, maturity: 'MATURE' }],
+      notes: 'Oil palm 12 immature; plantain x 20 mature\n45 mature cocoa near Umuoma stream\nBorehole x1',
+    }),
+    claimant({
+      id: 'row-2',
+      name: 'Mrs Ngozi Balogun',
+      phone: '08055550101',
+      beaconIds: ['PB 45'],
+      gps: '6.45200, 3.39500',
+      landAreaSqm: 4000,
+      crops: [{ id: 'c1', crop: 'RICE', quantity: 0.5, unit: 'HECTARES', maturity: 'MATURE' }],
+      notes: 'Cassava 0.2ha mature\nold shrine near Musa fence, ask family',
+    }),
+    claimant({ id: 'row-3', name: 'Alhaji Musa Danladi', notes: 'Beacon SC/9001' }),
   ],
-  notes: `C1:
-Cocoa: 40 mature
-Oil palm 12 immature; plantain x 20 mature
-Bungalow 120sqm
-Mrs Balogun:
-Cassava 0.2ha mature
-Borehole x1
-- cocoa 10 mature, 5 seedlings
-C3:
-Plantain 30
-old shrine near Musa's fence, ask family
-Beacon SC/9001
-C9:
-Cocoa 500 mature`,
 };
 
 export const SITE_SECRETS = [
   'Emeka', 'Okafor', 'Ngozi', 'Balogun', 'Musa', 'Danladi', '08031234567', '08055550101', 'SC/1234', 'SC/1235', 'PB 45',
-  'SC/9001', '6.45123', '3.39456', '6.45200', '3.39500',
+  'SC/9001', 'Umuoma', 'Plot 45', 'LS/D/4471', 'Sunrise', '6.45123', '3.39456', '6.45200', '3.39500',
 ];

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { SAMPLE_RATES, type Rate } from '../../data/sampleRates';
-import type { FieldInventory, InventoryItem, MaskedText, Maturity } from '../contract';
+import type { MaskedText, Maturity } from '../contract';
 import { readModelStatus, type PreferOnDevice } from '../hybridAi';
+import type { InventoryItem, LegacyInventory } from '../legacyField';
 import { cleanedItems, parseReply } from '../schemas';
 import { byteLength, withTimeout, type Telemetry } from '../telemetry';
 
@@ -94,7 +95,7 @@ const BEACON_LINE = /^(?:beacons?)?(?:\s*(?:nos?|ids?)\.?)?[\s:,;&-]*(?:\[BEACON
 const PLOT_LINE = new RegExp(`^plot(?:\\s+size)?\\s*[:=-]?\\s*${NUM}\\s*(ha|hectares?|sqm|m2|m²)\\.?$`, 'i');
 
 /** Deterministic shorthand parser. Needs no model and no network. */
-export function parseNotes(notes: MaskedText, formClaimants: MaskedClaimant[]): FieldInventory {
+export function parseNotes(notes: MaskedText, formClaimants: MaskedClaimant[]): LegacyInventory {
   const claimants = formClaimants.map((c) => ({ ...c, beaconTokens: [...c.beaconTokens] }));
   const items: InventoryItem[] = [];
   const unparsedLines: string[] = [];
@@ -165,7 +166,7 @@ export async function structureField(
   model: PreferOnDevice,
   telemetry: Telemetry,
   offline: boolean,
-): Promise<FieldInventory> {
+): Promise<LegacyInventory> {
   const started = performance.now();
   const inventory = parseNotes(notes, claimants);
   let used: 'ON_DEVICE' | 'RULES' = 'RULES';

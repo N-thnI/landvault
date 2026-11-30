@@ -32,48 +32,84 @@ export interface ParsedFile {
   scanned: boolean;       // true = no text layer; UI shows "OCR coming next"
 }
 
-export interface FieldFormInput {
-  claimants: { name: string; phone?: string; plotSizeHa?: number; beacons?: string; gps?: string }[];
-  notes: string;          // shorthand notepad, e.g. "Cocoa: 40 mature"
+export type LandUse = 'AGRICULTURAL' | 'RESIDENTIAL' | 'COMMERCIAL' | 'MIXED';
+export type BuildingType = 'BUNGALOW' | 'DUPLEX_STOREY' | 'SHOP_STALL' | 'FENCE_GATEHOUSE' | 'FARM_STORE';
+export type WallType = 'SANDCRETE_PLASTERED' | 'SANDCRETE_UNPLASTERED' | 'MUD_ADOBE' | 'TIMBER_ZINC';
+export type RoofType = 'LONG_SPAN_ALUMINIUM' | 'CORRUGATED_ZINC' | 'ASBESTOS' | 'CONCRETE_SLAB';
+export type CeilingType = 'POP' | 'PVC' | 'ASBESTOS' | 'PLYWOOD' | 'NONE';
+export type FloorType = 'TILES' | 'TERRAZZO' | 'CEMENT_SCREED' | 'BARE_EARTH';
+export type OpeningsType = 'STEEL_AND_ALUMINIUM' | 'FLUSH_WOOD_AND_LOUVRES' | 'TIMBER_SHUTTERS';
+export type Condition = 'GOOD' | 'FAIR' | 'DILAPIDATED';
+export type TreeSpecies = 'OIL_PALM' | 'COCOA' | 'RUBBER' | 'MANGO' | 'CITRUS' | 'KOLANUT' | 'TIMBER' | 'PLANTAIN_BANANA';
+export type CropType = 'CASSAVA' | 'YAM' | 'MAIZE' | 'RICE' | 'COCOYAM' | 'VEGETABLES_PEPPER';
+export type CropUnit = 'HECTARES' | 'STANDS';
+
+export interface Building {
+  id: string;
+  buildingType: BuildingType;
+  floorAreaSqm: number;
+  wall: WallType; roof: RoofType; ceiling: CeilingType; floor: FloorType; openings: OpeningsType;
+  condition: Condition;
 }
+export interface EconomicTree { id: string; species: TreeSpecies; count: number; maturity: Maturity }
+export interface EconomicCrop { id: string; crop: CropType; quantity: number; unit: CropUnit; maturity: Maturity }
+
+export interface ClaimantInput {
+  id: string;
+  name: string;                 // real — masked on-device
+  phone?: string;
+  familyOrCommunity?: string;
+  plotNumber?: string;
+  beaconIds: string[];
+  gps?: string;
+  landAreaSqm?: number;
+  landUse?: LandUse;
+  titleOrTenureNote?: string;
+  buildings: Building[];
+  trees: EconomicTree[];
+  crops: EconomicCrop[];
+  notes: string;                // shorthand notepad for this claimant
+}
+
+export interface FieldFormInput { claimants: ClaimantInput[] }
 
 export type Maturity = 'SEEDLING' | 'IMMATURE' | 'MATURE';
 
-export interface InventoryItem {
-  claimantToken: string;
-  kind: 'TREE' | 'CROP' | 'STRUCTURE' | 'OTHER';
-  name: string;           // "Cocoa", "Bungalow"
-  count?: number;
-  maturity?: Maturity;
-  areaSqm?: number;
-}
-
 export interface FieldInventory {
-  claimants: { token: string; plotSizeHa?: number; beaconTokens: string[] }[];
-  items: InventoryItem[];
-  unparsedLines: string[];
+  claimants: {
+    token: string;              // e.g. "[CLAIMANT_01]"
+    landAreaSqm?: number;
+    landUse?: LandUse;
+    plotToken?: string; gpsToken?: string; beaconTokens: string[];
+    buildings: Building[]; trees: EconomicTree[]; crops: EconomicCrop[];
+  }[];
+  unparsedLines: { claimantToken: string; line: string }[];
 }
 
 export interface CompensationLine {
   claimantToken: string;
-  description: string;
+  category: 'BUILDING' | 'TREE' | 'CROP';
+  description: string;          // e.g. "Bungalow 120 sqm · plastered sandcrete · long-span · good"
   quantity: number;
+  unit: 'SQM' | 'STANDS' | 'HECTARES';
   unitRateKobo: number;
-  factor: number;
+  factor: number;               // spec × condition, or maturity
   amountKobo: number;
 }
 
 export interface CompensationResult {
   lines: CompensationLine[];
-  totalsByClaimant: Record<string, number>; // kobo
+  byClaimant: Record<string, { buildingsKobo: number; treesKobo: number; cropsKobo: number; totalKobo: number }>;
+  totalsByClaimant: Record<string, number>; // kept for backward compatibility
   grandTotalKobo: number;
-  rateTableName: string;  // shown with a SAMPLE RATES badge
+  rateTableName: string;        // "SAMPLE RATES — Not an official statutory schedule"
 }
 
 export interface ChecklistItem {
   id: string;
   label: string;
   severity: 'info' | 'warning' | 'missing';
+  claimantToken?: string;       // e.g. density warning or missing beacon for one claimant
 }
 
 export interface ClauseInfo { id: string; title: string; summary: string }
@@ -182,6 +218,10 @@ export interface LandVaultEngine {
   // Telemetry
   subscribeTelemetry(cb: (e: TelemetryEvent) => void): () => void;
   getCounters(): PrivacyCounters;
+
+  // Field schedule
+  exportExcel(opts: { view: 'REAL' | 'MASKED' }): Promise<{ blob: Blob; fileName: string }>;
+  getShorthandTips(): string[];   // examples for the "Notepad tips" popover
 
   // Session
   reset(): void;

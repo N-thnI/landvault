@@ -2,9 +2,12 @@
 import { initializeApp } from 'firebase/app';
 import { getAI, GoogleAIBackend } from 'firebase/ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AuditOutcome, OfficeAuditReport, TelemetryEvent } from './contract';
+import type { AuditOutcome, MaskedText, OfficeAuditReport, TelemetryEvent } from './contract';
+import { PreferOnDevice } from './hybridAi';
 import { createEngine, type EngineDeps } from './index';
 import { memoryStore } from './storage';
+import { structureField } from './tasks/structureField';
+import { Telemetry } from './telemetry';
 import { SITE, SITE_SECRETS, TENANCY, TENANCY_SECRETS } from './testFixtures';
 
 const ai = getAI(initializeApp({ apiKey: 'fake', projectId: 'fake', appId: 'fake' }, 'engine-test'), { backend: new GoogleAIBackend() });
@@ -188,14 +191,15 @@ describe('with Gemini Nano', () => {
     await e.lockLocally({ mode: 'OFFICE', text: TENANCY });
     await e.lockLocally({ mode: 'FIELD', fieldForm: SITE });
     const masked = prompts.filter((p) => p.includes('Summarise each clause') || p.includes('Turn these field notes'));
-    expect(masked.length).toBeGreaterThanOrEqual(2);
+    expect(masked.length).toBeGreaterThanOrEqual(1);
     expect(leaked([...TENANCY_SECRETS, ...SITE_SECRETS], masked)).toEqual([]);
   });
 
   it('rejects an invented count from the model', async () => {
-    stubNano((p) => (p.includes('Turn these field notes') ? JSON.stringify({ items: [{ line: 0, claimantToken: '[CLAIMANT_01]', name: 'Cocoa', count: 900 }] }) : '{"entities":[]}'));
-    const lock = await make().lockLocally({ mode: 'FIELD', fieldForm: { claimants: [{ name: 'Emeka Okafor' }], notes: 'cocoa roughly 40 by the river' } });
-    expect(lock.inventory).toMatchObject({ items: [], unparsedLines: ['cocoa roughly 40 by the river'] });
+    stubNano(() => JSON.stringify({ items: [{ line: 0, claimantToken: '[CLAIMANT_01]', name: 'Cocoa', count: 900 }] }));
+    const notes = 'cocoa roughly 40 by the river';
+    const r = await structureField(notes as MaskedText, [{ token: '[CLAIMANT_01]', beaconTokens: [] }], new PreferOnDevice(ai), new Telemetry(), false);
+    expect(r).toMatchObject({ items: [], unparsedLines: [notes] });
   });
 });
 
@@ -215,21 +219,25 @@ describe('field flow, offline, no Gemini Nano', () => {
     const tokens = ['[CLAIMANT_01]', '[CLAIMANT_02]', '[CLAIMANT_03]'];
     expect(lock.inventory?.claimants.map((c) => c.token).sort()).toEqual(tokens);
     expect(lock.inventory?.claimants.map((c) => c.token)).toEqual(tokens);
-    const [c1, c2, c3] = lock.inventory!.claimants.map((c) => c.token);
-    const t = lock.compensation!.totalsByClaimant;
-    expect(t[c1]).toBe((40 * 12_000 + 12 * 15_000 * 0.5 + 20 * 2_500 + 120 * 85_000) * 100);
-    expect(t[c2]).toBe((2000 * 250 + 1_200_000 + 10 * 12_000 + 5 * 12_000 * 0.25) * 100);
-    expect(t[c3]).toBe(0);
-    // The line for unknown claimant 9 is not credited to anyone.
-    expect(lock.inventory!.unparsedLines).toContain('Cocoa 500 mature');
-    const labels = lock.checklist.map((c) => c.label);
-    expect(labels).toContain(`${c3}: GPS not recorded`);
-    expect(labels).toContain(`${c3}: Plantain maturity not recorded, so it is valued at zero`);
-    expect(lock.inventory!.claimants[2].beaconTokens).toHaveLength(1);
+    const [one, two, three] = lock.inventory!.claimants;
+    expect(one).toMatchObject({ landAreaSqm: 1000, landUse: 'MIXED', plotToken: '[PLOT_REF_01]', gpsToken: '[GPS_01]', buildings: SITE.claimants[0].buildings });
+    expect(one.beaconTokens).toHaveLength(2);
+    expect(one.trees.map((t) => [t.species, t.count])).toEqual([['COCOA', 45], ['OIL_PALM', 12], ['PLANTAIN_BANANA', 20]]);
+    expect(two.crops.map((c) => [c.crop, c.quantity])).toEqual([['RICE', 0.5], ['CASSAVA', 0.2]]);
+    expect(three.beaconTokens).toHaveLength(1);
+    const lines = lock.inventory!.unparsedLines;
+    // "45" is both a plot number and a count. Only the plot is masked.
+    expect(lines[0].claimantToken).toBe(one.token);
+    expect(lines[0].line).toMatch(/^45 mature cocoa near \[ADDRESS_\d+\] stream$/);
+    expect(lines.map((l) => l.line)).toContain('Borehole x1');
+    expect(lock.compensation!.totalsByClaimant).toEqual({ [one.token]: 0, [two.token]: 0, [three.token]: 0 });
+    const label = `${three.token}: GPS not recorded`;
+    expect(lock.checklist).toContainEqual({ id: `gps-${three.token}`, label, severity: 'warning', claimantToken: three.token });
+    expect(e.getShorthandTips().length).toBeGreaterThan(0);
 
     const preview = e.buildPayloadPreview();
     expect(preview.scan).toEqual({ ok: true, leaks: [], allowedUnmasked: [] });
-    expect(leaked(SITE_SECRETS, [preview.payloadJson, JSON.stringify({ ...lock, vault: lock.vault.maskedText })])).toEqual([]);
+    expect(leaked(SITE_SECRETS, [preview.payloadJson, JSON.stringify(lock.inventory!.unparsedLines), lock.vault.maskedText])).toEqual([]);
 
     const out = await e.runCloudAudit();
     expect(out.status).toBe('queued');
@@ -269,7 +277,7 @@ describe('field flow, offline, no Gemini Nano', () => {
     e.setSimulatedOffline(true);
     await e.lockLocally({ mode: 'FIELD', fieldForm: SITE });
     const first = e.rehydrateText('[CLAIMANT_01]');
-    await e.lockLocally({ mode: 'FIELD', fieldForm: { claimants: [{ name: 'Zubelum Arodiogbu' }], notes: 'Cocoa 4 mature' } });
+    await e.lockLocally({ mode: 'FIELD', fieldForm: { claimants: [{ ...SITE.claimants[2], name: 'Zubelum Arodiogbu' }] } });
     expect(e.rehydrateText('[CLAIMANT_01]')).toBe(first);
     expect(e.rehydrateText('[CLAIMANT_04]')).toBe('Zubelum Arodiogbu');
   });

@@ -1,11 +1,11 @@
 import { SAMPLE_RATES, type RateTable } from '../data/sampleRates';
-import type { CompensationLine, CompensationResult, FieldInventory } from './contract';
+import type { LegacyCompensation, LegacyInventory, LegacyLine } from './legacyField';
 
 const MATURITY_LABEL = { SEEDLING: 'seedling', IMMATURE: 'immature', MATURE: 'mature' } as const;
 
 /** Pure arithmetic in integer kobo. No AI. */
-export function computeCompensation(inventory: FieldInventory, table: RateTable = SAMPLE_RATES): CompensationResult {
-  const lines: CompensationLine[] = [];
+export function computeCompensation(inventory: LegacyInventory, table: RateTable = SAMPLE_RATES): LegacyCompensation {
+  const lines: LegacyLine[] = [];
   const totalsByClaimant: Record<string, number> = Object.fromEntries(inventory.claimants.map((c) => [c.token, 0]));
   for (const item of inventory.items) {
     const rate = table.rates.find((r) => r.name.toLowerCase() === item.name.toLowerCase());

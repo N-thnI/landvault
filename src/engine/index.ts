@@ -1,12 +1,12 @@
 import { initializeApp } from 'firebase/app';
 import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
 import { CLOUD_MODEL, getFirebase, isFirebaseConfigured } from '../firebase';
-import { computeCompensation } from './compensation';
 import type {
   AuditOutcome,
   AuditReport,
   EntityType,
   FieldFormInput,
+  FieldInventory,
   LandVaultEngine,
   LeakScanResult,
   LockResult,
@@ -17,6 +17,7 @@ import type {
   TelemetryEvent,
   VaultState,
 } from './contract';
+import { emptyCompensation, formText, knownEntities, structureClaimant } from './fieldForm';
 import { parseFile } from './fileParser';
 import { OnDeviceOnly, PreferOnDevice, readModelStatus } from './hybridAi';
 import { nameParts, PrivacyVault, type NewEntity, type VaultSnapshot } from './privacyVault';
@@ -27,7 +28,7 @@ import { fieldChecklist, officeChecklist, rulesOnlyWarning } from './tasks/check
 import { cloudAudit, manualReview, NetworkError } from './tasks/cloudAudit';
 import { identifyClauses } from './tasks/identifyClauses';
 import { maskEntities } from './tasks/maskEntities';
-import { structureField, type MaskedClaimant } from './tasks/structureField';
+import { SHORTHAND_TIPS } from './tasks/structureField';
 import { byteLength, Emitter, Telemetry } from './telemetry';
 
 export { SHORTHAND_TIPS } from './tasks/structureField';
@@ -63,11 +64,9 @@ function mapStrings<T>(value: T, f: (s: string) => string): T {
   return value;
 }
 
-function splitBeacons(value: string | undefined): string[] {
-  return (value ?? '')
-    .split(/[,;\n]+|\s+(?:and|&)\s+/)
-    .map((b) => b.trim())
-    .filter(Boolean);
+/** Row ids come from the UI and mean nothing to the cloud. */
+function withoutIds<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value ?? null, (k, v: unknown) => (k === 'id' ? undefined : v))) as T;
 }
 
 const blocked = (reason: string): LeakScanResult => ({ ok: false, leaks: [{ value: '', reason }], allowedUnmasked: [] });
@@ -144,7 +143,7 @@ class Engine implements LandVaultEngine {
     this.#lock = undefined;
     const result =
       input.mode === 'FIELD'
-        ? await this.#lockField(input.fieldForm ?? { claimants: [], notes: '' }, input.text)
+        ? await this.#lockField(input.fieldForm ?? { claimants: [] }, input.text)
         : await this.#lockOffice(input.text ?? '');
     this.#lock = result;
     this.#save();
@@ -161,54 +160,33 @@ class Engine implements LandVaultEngine {
   }
 
   async #lockField(form: FieldFormInput, extra?: string): Promise<LockResult> {
-    const notes = [form.notes, extra].filter(Boolean).join('\n');
     const people = form.claimants.filter((c) => c.name.trim());
-    const known: NewEntity[] = people.flatMap((c): NewEntity[] => [
-      { type: 'PERSON', value: c.name, source: 'RULES', claimant: true },
-      ...(c.phone?.trim() ? [{ type: 'PHONE' as const, value: c.phone, source: 'RULES' as const }] : []),
-      ...(c.gps?.trim() ? [{ type: 'GPS' as const, value: c.gps, source: 'RULES' as const }] : []),
-      ...splitBeacons(c.beacons).map((value) => ({ type: 'BEACON' as const, value, source: 'RULES' as const })),
-    ]);
-    const header = people
-      .map((c, i) =>
-        [
-          `Claimant ${i + 1}: ${c.name}`,
-          c.phone?.trim() ? `Phone: ${c.phone}` : '',
-          c.plotSizeHa !== undefined ? `Plot size: ${c.plotSizeHa} ha` : '',
-          c.beacons?.trim() ? `Beacons: ${c.beacons}` : '',
-          c.gps?.trim() ? `GPS: ${c.gps}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      )
-      .join('\n\n');
-    const complete = await this.#maskDocument(`${header}\n\nNotes:\n${notes}`, known);
+    const complete = await this.#maskDocument([formText(people), extra].filter(Boolean).join('\n\n'), people.flatMap(knownEntities));
 
-    const claimants: MaskedClaimant[] = [];
-    const facts: { token: string; gps: boolean; phone: boolean }[] = [];
+    const inventory: FieldInventory = { claimants: [], unparsedLines: [] };
+    const missingPhone = new Set<string>();
     const seen = new Set<string>();
     let shared = false;
+    const unread = (claimantToken: string, line: string) => {
+      // A line read on its own may look different to the rules than it did in context.
+      this.#vault.absorb(line);
+      inventory.unparsedLines.push({ claimantToken, line: this.#vault.mask(line) });
+    };
     for (const c of people) {
       const token = this.#vault.tokenFor(c.name);
       if (!token) continue;
-      // Rows keep their position, so "C2:" in the notes always means row 2.
-      claimants.push({
-        token,
-        beaconTokens: splitBeacons(c.beacons).flatMap((b) => this.#vault.tokenFor(b) ?? []),
-        ...(c.plotSizeHa !== undefined ? { plotSizeHa: c.plotSizeHa } : {}),
-      });
-      facts.push({ token, gps: Boolean(c.gps?.trim()), phone: Boolean(c.phone?.trim()) });
+      const { claimant, unparsed } = structureClaimant(c, token, (v) => this.#vault.tokenFor(v), this.#vault.mask(c.notes));
+      inventory.claimants.push(claimant);
+      unparsed.forEach((line) => unread(token, line));
+      if (!c.phone?.trim()) missingPhone.add(token);
       const parts = nameParts(stripTitles(c.name));
       if (parts.some((p) => seen.has(p))) shared = true;
       parts.forEach((p) => seen.add(p));
     }
-    const inventory = await structureField(this.#vault.mask(notes), claimants, this.#prefer, this.#telemetry, this.isOffline());
-    // A line read on its own may look different to the rules than it did in context.
-    inventory.unparsedLines.forEach((l) => this.#vault.absorb(l));
-    inventory.unparsedLines = inventory.unparsedLines.map((l) => this.#vault.mask(l));
-    const compensation = computeCompensation(inventory);
+    for (const line of this.#vault.mask(extra ?? '').split('\n').filter((l) => l.trim())) unread('', line.trim());
+    const compensation = emptyCompensation(inventory);
     const checklist = this.#recordChecklist(this.#vault.maskedText, () =>
-      fieldChecklist(inventory, facts, shared, form.claimants.length - people.length),
+      fieldChecklist(inventory, missingPhone, shared, form.claimants.length - people.length),
     );
     if (!complete) checklist.unshift(rulesOnlyWarning());
     return { mode: 'FIELD', vault: this.#vault.state(), checklist, inventory, compensation, usedRulesOnly: !complete };
@@ -271,7 +249,7 @@ class Engine implements LandVaultEngine {
     const checklist = lock.checklist.filter((c) => c.id !== 'rules-only').map(({ label, severity }) => ({ label, severity }));
     const body =
       lock.mode === 'FIELD'
-        ? { inventory: clean(lock.inventory), compensation: clean(lock.compensation), checklist: clean(checklist) }
+        ? { inventory: clean(withoutIds(lock.inventory)), compensation: clean(lock.compensation), checklist: clean(checklist) }
         : this.#vault.maskedText.length > LONG_DOCUMENT && lock.clauses?.length
           ? { clauses: clean(lock.clauses), checklist: clean(checklist) }
           : { document: this.#vault.maskedText, checklist: clean(checklist) };
@@ -447,6 +425,17 @@ class Engine implements LandVaultEngine {
     } finally {
       this.#flushing = false;
     }
+  }
+
+  // --- Field schedule ---
+
+  /** STUB until the Excel step. */
+  exportExcel(): Promise<{ blob: Blob; fileName: string }> {
+    return Promise.reject(new Error('Excel export is not ready yet.'));
+  }
+
+  getShorthandTips(): string[] {
+    return SHORTHAND_TIPS.map((t) => `${t.example} — ${t.meaning}`);
   }
 
   // --- Telemetry and session ---
