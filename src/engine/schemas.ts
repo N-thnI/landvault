@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Building, CompensationResult, EconomicCrop, EconomicTree, FieldInventory, LandUse } from './contract';
 
 export const detectedEntities = z.object({
   entities: z.array(z.object({ value: z.string(), type: z.enum(['PERSON', 'COMPANY', 'ADDRESS', 'OTHER']) })),
@@ -8,17 +9,84 @@ export const clauseSummaries = z.object({
   clauses: z.array(z.object({ id: z.string(), summary: z.string() })),
 });
 
-export const cleanedItems = z.object({
-  items: z.array(
+export const rewrittenLines = z.object({
+  lines: z.array(z.object({ line: z.number().int(), text: z.string() })),
+});
+
+// ---- Field data. Each schema is checked against the contract type at compile time. ----
+
+const id = z.string();
+const quantity = z.number().positive().max(1e8);
+const maturity = z.enum(['SEEDLING', 'IMMATURE', 'MATURE']);
+
+export const landArea = z.number().positive().max(1e10);
+export const landUse: z.ZodType<LandUse> = z.enum(['AGRICULTURAL', 'RESIDENTIAL', 'COMMERCIAL', 'MIXED']);
+
+export const building: z.ZodType<Building> = z.object({
+  id,
+  buildingType: z.enum(['BUNGALOW', 'DUPLEX_STOREY', 'SHOP_STALL', 'FENCE_GATEHOUSE', 'FARM_STORE']),
+  floorAreaSqm: quantity,
+  wall: z.enum(['SANDCRETE_PLASTERED', 'SANDCRETE_UNPLASTERED', 'MUD_ADOBE', 'TIMBER_ZINC']),
+  roof: z.enum(['LONG_SPAN_ALUMINIUM', 'CORRUGATED_ZINC', 'ASBESTOS', 'CONCRETE_SLAB']),
+  ceiling: z.enum(['POP', 'PVC', 'ASBESTOS', 'PLYWOOD', 'NONE']),
+  floor: z.enum(['TILES', 'TERRAZZO', 'CEMENT_SCREED', 'BARE_EARTH']),
+  openings: z.enum(['STEEL_AND_ALUMINIUM', 'FLUSH_WOOD_AND_LOUVRES', 'TIMBER_SHUTTERS']),
+  condition: z.enum(['GOOD', 'FAIR', 'DILAPIDATED']),
+});
+
+export const tree: z.ZodType<EconomicTree> = z.object({
+  id,
+  species: z.enum(['OIL_PALM', 'COCOA', 'RUBBER', 'MANGO', 'CITRUS', 'KOLANUT', 'TIMBER', 'PLANTAIN_BANANA']),
+  count: quantity.int(),
+  maturity,
+});
+
+export const crop: z.ZodType<EconomicCrop> = z
+  .object({
+    id,
+    crop: z.enum(['CASSAVA', 'YAM', 'MAIZE', 'RICE', 'COCOYAM', 'VEGETABLES_PEPPER']),
+    quantity,
+    unit: z.enum(['HECTARES', 'STANDS']),
+    maturity,
+  })
+  .refine((c) => c.unit === 'HECTARES' || Number.isInteger(c.quantity));
+
+export const fieldInventory: z.ZodType<FieldInventory> = z.object({
+  claimants: z.array(
     z.object({
-      line: z.number().int(),
-      claimantToken: z.string(),
-      name: z.string(),
-      count: z.number().positive().optional(),
-      areaSqm: z.number().positive().optional(),
-      maturity: z.enum(['SEEDLING', 'IMMATURE', 'MATURE']).optional(),
+      token: z.string(),
+      landAreaSqm: landArea.optional(),
+      landUse: landUse.optional(),
+      plotToken: z.string().optional(),
+      gpsToken: z.string().optional(),
+      beaconTokens: z.array(z.string()),
+      buildings: z.array(building),
+      trees: z.array(tree),
+      crops: z.array(crop),
     }),
   ),
+  unparsedLines: z.array(z.object({ claimantToken: z.string(), line: z.string() })),
+});
+
+const kobo = z.number().int().nonnegative();
+
+export const compensationResult: z.ZodType<CompensationResult> = z.object({
+  lines: z.array(
+    z.object({
+      claimantToken: z.string(),
+      category: z.enum(['BUILDING', 'TREE', 'CROP']),
+      description: z.string(),
+      quantity: z.number().positive(),
+      unit: z.enum(['SQM', 'STANDS', 'HECTARES']),
+      unitRateKobo: kobo,
+      factor: z.number().positive(),
+      amountKobo: kobo,
+    }),
+  ),
+  byClaimant: z.record(z.string(), z.object({ buildingsKobo: kobo, treesKobo: kobo, cropsKobo: kobo, totalKobo: kobo })),
+  totalsByClaimant: z.record(z.string(), kobo),
+  grandTotalKobo: kobo,
+  rateTableName: z.string(),
 });
 
 export const fieldReport = z.object({

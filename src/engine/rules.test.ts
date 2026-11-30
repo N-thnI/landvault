@@ -22,6 +22,8 @@ const cases: [EntityType, string, string][] = [
   ['BEACON', 'pillar PB 45 found', 'PB 45'],
   ['BEACON', 'pillar SC/AN 4521 found', 'SC/AN 4521'],
   ['TITLE_REF', 'C of O No. 45/45/2019A issued', '45/45/2019A'],
+  ['TITLE_REF', 'C of O ref 12/34/567, dated', '12/34/567'],
+  ['TITLE_REF', 'C of O no. 12/34/567', '12/34/567'],
   ['TITLE_REF', 'see LS/D/4471/2016 there', 'LS/D/4471/2016'],
   ['TITLE_REF', 'Survey Plan No: OG/1123/88', 'OG/1123/88'],
   ['TITLE_REF', 'registered as No. 12 at page 34 in Volume 567 of', 'No. 12 at page 34 in Volume 567'],

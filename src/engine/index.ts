@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
 import { CLOUD_MODEL, getFirebase, isFirebaseConfigured } from '../firebase';
+import { computeCompensation } from './compensation';
 import type {
   AuditOutcome,
   AuditReport,
@@ -17,21 +18,21 @@ import type {
   TelemetryEvent,
   VaultState,
 } from './contract';
-import { emptyCompensation, formText, knownEntities, structureClaimant } from './fieldForm';
+import { formText, knownEntities, structureClaimant } from './fieldForm';
 import { parseFile } from './fileParser';
+import { VOCABULARY } from './labels';
 import { OnDeviceOnly, PreferOnDevice, readModelStatus } from './hybridAi';
 import { nameParts, PrivacyVault, type NewEntity, type VaultSnapshot } from './privacyVault';
 import { stripTitles } from './rules';
+import { SHORTHAND_TIPS } from './shorthand';
 import { deviceStore, type Store } from './storage';
 import { firestoreSync, type SyncRecord } from './sync';
-import { fieldChecklist, officeChecklist, rulesOnlyWarning } from './tasks/checklist';
+import { fieldChecklist, type ClaimantFacts, officeChecklist, rulesOnlyWarning } from './tasks/checklist';
 import { cloudAudit, manualReview, NetworkError } from './tasks/cloudAudit';
 import { identifyClauses } from './tasks/identifyClauses';
 import { maskEntities } from './tasks/maskEntities';
-import { SHORTHAND_TIPS } from './tasks/structureField';
+import { cleanUnparsed } from './tasks/structureField';
 import { byteLength, Emitter, Telemetry } from './telemetry';
-
-export { SHORTHAND_TIPS } from './tasks/structureField';
 
 const LONG_DOCUMENT = 60_000;
 const RETRY_MS = 30_000;
@@ -161,10 +162,19 @@ class Engine implements LandVaultEngine {
 
   async #lockField(form: FieldFormInput, extra?: string): Promise<LockResult> {
     const people = form.claimants.filter((c) => c.name.trim());
-    const complete = await this.#maskDocument([formText(people), extra].filter(Boolean).join('\n\n'), people.flatMap(knownEntities));
+    // Row 1 is the first claimant token, and two rows never share one.
+    const used = new Set<string>();
+    const text = [formText(people), extra].filter(Boolean).join('\n\n');
+    this.#vault.setText(text);
+    const tokens = people.map((c) => {
+      const token = this.#vault.claimant(c.name, used);
+      used.add(token);
+      return token;
+    });
+    const complete = await this.#maskDocument(text, people.flatMap(knownEntities));
 
     const inventory: FieldInventory = { claimants: [], unparsedLines: [] };
-    const missingPhone = new Set<string>();
+    const facts = new Map<string, ClaimantFacts>();
     const seen = new Set<string>();
     let shared = false;
     const unread = (claimantToken: string, line: string) => {
@@ -172,21 +182,21 @@ class Engine implements LandVaultEngine {
       this.#vault.absorb(line);
       inventory.unparsedLines.push({ claimantToken, line: this.#vault.mask(line) });
     };
-    for (const c of people) {
-      const token = this.#vault.tokenFor(c.name);
-      if (!token) continue;
-      const { claimant, unparsed } = structureClaimant(c, token, (v) => this.#vault.tokenFor(v), this.#vault.mask(c.notes));
-      inventory.claimants.push(claimant);
-      unparsed.forEach((line) => unread(token, line));
-      if (!c.phone?.trim()) missingPhone.add(token);
+    people.forEach((c, i) => {
+      const token = tokens[i];
+      const r = structureClaimant(c, token, (v) => this.#vault.tokenFor(v), this.#vault.mask(c.notes));
+      inventory.claimants.push(r.claimant);
+      r.unparsed.forEach((line) => unread(token, line));
+      facts.set(token, { rejected: r.rejected, conflictingArea: r.conflictingArea, phone: Boolean(c.phone?.trim()) });
       const parts = nameParts(stripTitles(c.name));
       if (parts.some((p) => seen.has(p))) shared = true;
       parts.forEach((p) => seen.add(p));
-    }
+    });
     for (const line of this.#vault.mask(extra ?? '').split('\n').filter((l) => l.trim())) unread('', line.trim());
-    const compensation = emptyCompensation(inventory);
+    await cleanUnparsed(inventory, this.#prefer, this.#telemetry, this.isOffline());
+    const compensation = computeCompensation(inventory);
     const checklist = this.#recordChecklist(this.#vault.maskedText, () =>
-      fieldChecklist(inventory, missingPhone, shared, form.claimants.length - people.length),
+      fieldChecklist(inventory, facts, shared, form.claimants.length - people.length),
     );
     if (!complete) checklist.unshift(rulesOnlyWarning());
     return { mode: 'FIELD', vault: this.#vault.state(), checklist, inventory, compensation, usedRulesOnly: !complete };
@@ -245,7 +255,7 @@ class Engine implements LandVaultEngine {
   #payload(): string {
     const lock = this.#lock;
     if (!lock) return '{}';
-    const clean = <T>(v: T): T => mapStrings(v, (s) => this.#vault.mask(s));
+    const clean = <T>(v: T): T => mapStrings(v, (s) => (VOCABULARY.has(s) ? s : this.#vault.mask(s)));
     const checklist = lock.checklist.filter((c) => c.id !== 'rules-only').map(({ label, severity }) => ({ label, severity }));
     const body =
       lock.mode === 'FIELD'
@@ -258,7 +268,7 @@ class Engine implements LandVaultEngine {
 
   buildPayloadPreview(): PayloadPreview {
     const payloadJson = this.#payload();
-    const scan = this.#lock ? this.#vault.leakScan(payloadJson) : blocked('Lock a document first');
+    const scan = this.#lock ? this.#vault.leakScan(payloadJson, { vocabulary: VOCABULARY }) : blocked('Lock a document first');
     const entityCounts: PayloadPreview['entityCounts'] = {};
     for (const e of this.#vault.state().entities) {
       if (!e.allowed && payloadJson.includes(e.token)) entityCounts[e.type] = (entityCounts[e.type] ?? 0) + 1;
@@ -271,7 +281,7 @@ class Engine implements LandVaultEngine {
     await this.#ready;
     const payload = this.#payload();
     if (!this.#lock || this.#preview !== payload) return { status: 'blocked', scan: blocked('Preview the payload before sending') };
-    const scan = this.#vault.leakScan(payload);
+    const scan = this.#vault.leakScan(payload, { vocabulary: VOCABULARY });
     if (!scan.ok) return { status: 'blocked', scan };
     const job: StoredJob = {
       id: crypto.randomUUID(),
@@ -293,7 +303,7 @@ class Engine implements LandVaultEngine {
 
   async #send(job: StoredJob): Promise<AuditOutcome> {
     // Scanned again at the last moment: masking may have changed while the job waited.
-    const scan = this.#vault.leakScan(job.payload, { allow: job.allow });
+    const scan = this.#vault.leakScan(job.payload, { allow: job.allow, vocabulary: VOCABULARY });
     if (!scan.ok) return { status: 'blocked', scan };
     const ai = this.#cloudAi();
     if (!ai) return { status: 'done', report: manualReview(job.mode, 'The cloud audit is not set up for this site.') };
@@ -310,7 +320,7 @@ class Engine implements LandVaultEngine {
   #syncRecord(job: StoredJob, report: AuditReport): void {
     const { mode, inventory, compensation, checklist } = JSON.parse(job.payload) as Record<string, unknown>;
     const record = JSON.stringify({ mode, inventory, compensation, checklist, report, createdAt: job.createdAt });
-    if (this.#vault.leakScan(record, { allow: [] }).ok) this.#sync(job.id, record);
+    if (this.#vault.leakScan(record, { allow: [], vocabulary: VOCABULARY }).ok) this.#sync(job.id, record);
   }
 
   // --- Restore ---
@@ -435,7 +445,7 @@ class Engine implements LandVaultEngine {
   }
 
   getShorthandTips(): string[] {
-    return SHORTHAND_TIPS.map((t) => `${t.example} — ${t.meaning}`);
+    return [...SHORTHAND_TIPS];
   }
 
   // --- Telemetry and session ---

@@ -1,6 +1,7 @@
-import type { ClaimantInput, CompensationResult, CropType, FieldInventory, MaskedText, TreeSpecies } from './contract';
+import type { ClaimantInput, FieldInventory, MaskedText } from './contract';
 import type { NewEntity } from './privacyVault';
-import { parseNotes } from './tasks/structureField';
+import { building, crop, landArea, landUse, tree } from './schemas';
+import { parseNotes } from './shorthand';
 
 const filled = (s: string | undefined): s is string => Boolean(s?.trim());
 
@@ -13,29 +14,20 @@ function labelled(label: string, value: string): string {
 const plotRef = (c: ClaimantInput) => (filled(c.plotNumber) ? labelled('Plot', c.plotNumber) : undefined);
 const beaconRefs = (c: ClaimantInput) => c.beaconIds.filter(filled).map((b) => labelled('Beacon', b));
 
-/** "Umuoma village" is also mentioned as just "Umuoma". */
-function shortPlace(s: string): string {
-  return s
-    .replace(/(?:\s+(?:family|community|village|town|kingdom|clan|compound))+\s*$/i, '')
-    .replace(/^the\s+/i, '')
-    .trim();
-}
-
+/** Everything the form tells us is identifying, apart from the claimant's name. */
 export function knownEntities(c: ClaimantInput): NewEntity[] {
   const of = (type: NewEntity['type'], value: string): NewEntity => ({ type, value, source: 'RULES' });
-  const place = filled(c.familyOrCommunity) ? c.familyOrCommunity : undefined;
   const plot = plotRef(c);
   return [
-    { ...of('PERSON', c.name), claimant: true },
     ...(filled(c.phone) ? [of('PHONE', c.phone)] : []),
     ...(filled(c.gps) ? [of('GPS', c.gps)] : []),
     ...(plot ? [of('PLOT_REF', plot)] : []),
     ...beaconRefs(c).map((b) => of('BEACON', b)),
-    ...(place ? [...new Set([place.trim(), shortPlace(place)])].filter(Boolean).map((p) => of('ADDRESS', p)) : []),
+    ...(filled(c.familyOrCommunity) ? [{ ...of('ADDRESS', c.familyOrCommunity), prefix: 'COMMUNITY' as const }] : []),
   ];
 }
 
-/** The text that is masked and shown in the privacy column. */
+/** The text that is masked and shown in the privacy pane. */
 export function formText(claimants: ClaimantInput[]): string {
   return claimants
     .map((c, i) =>
@@ -56,75 +48,50 @@ export function formText(claimants: ClaimantInput[]): string {
     .join('\n\n');
 }
 
-const TREES: Record<string, TreeSpecies> = {
-  Cocoa: 'COCOA',
-  'Oil palm': 'OIL_PALM',
-  'Kola nut': 'KOLANUT',
-  Mango: 'MANGO',
-  Orange: 'CITRUS',
-  Plantain: 'PLANTAIN_BANANA',
-  Banana: 'PLANTAIN_BANANA',
-};
-const CROPS: Record<string, CropType> = { Cassava: 'CASSAVA', Yam: 'YAM', Maize: 'MAIZE' };
-
 type Structured = FieldInventory['claimants'][number];
 
-/** Form data first, then shorthand lines the original parser reads in full. The rest is listed for a person. */
+export interface ClaimantResult {
+  claimant: Structured;
+  unparsed: string[];
+  /** Form rows left out of the valuation because something is missing or invalid. */
+  rejected: { buildings: number; trees: number; crops: number };
+  conflictingArea: boolean;
+}
+
+/** Validated form rows first, then the shorthand parser on the masked notes. */
 export function structureClaimant(
   c: ClaimantInput,
   token: string,
   tokenFor: (value: string) => string | undefined,
   maskedNotes: MaskedText,
-): { claimant: Structured; unparsed: string[] } {
+): ClaimantResult {
+  const rejected = { buildings: 0, trees: 0, crops: 0 };
+  const valid = <T>(rows: unknown[], check: (row: unknown) => T | undefined, kind: keyof typeof rejected): T[] =>
+    rows.flatMap((row) => {
+      const ok = check(row);
+      if (ok === undefined) rejected[kind]++;
+      return ok === undefined ? [] : [ok];
+    });
+  const notes = parseNotes(maskedNotes);
+  const formArea = landArea.safeParse(c.landAreaSqm).data;
+  const use = landUse.safeParse(c.landUse).data;
+  const area = formArea ?? notes.landAreaSqm;
   const plotToken = tokenFor(plotRef(c) ?? '');
   const gpsToken = tokenFor(c.gps ?? '');
-  const claimant: Structured = {
-    token,
-    ...(c.landAreaSqm !== undefined ? { landAreaSqm: c.landAreaSqm } : {}),
-    ...(c.landUse ? { landUse: c.landUse } : {}),
-    ...(plotToken ? { plotToken } : {}),
-    ...(gpsToken ? { gpsToken } : {}),
-    beaconTokens: beaconRefs(c).flatMap((b) => tokenFor(b) ?? []),
-    buildings: structuredClone(c.buildings),
-    trees: structuredClone(c.trees),
-    crops: structuredClone(c.crops),
-  };
-  const unparsed: string[] = [];
-  for (const line of maskedNotes.split('\n').map((l) => l.trim()).filter(Boolean)) {
-    const r = parseNotes(line as MaskedText, [{ token, beaconTokens: [] }]);
-    const trees: Structured['trees'] = [];
-    const crops: Structured['crops'] = [];
-    for (const { name, claimantToken, count, areaSqm, maturity } of r.items) {
-      const id = crypto.randomUUID();
-      if (claimantToken !== token || !maturity) continue;
-      const stands = count !== undefined && areaSqm === undefined ? count : undefined;
-      if (TREES[name] && stands !== undefined) trees.push({ id, species: TREES[name], count: stands, maturity });
-      else if (CROPS[name] && stands !== undefined) crops.push({ id, crop: CROPS[name], quantity: stands, unit: 'STANDS', maturity });
-      else if (CROPS[name] && areaSqm !== undefined && count === undefined) {
-        crops.push({ id, crop: CROPS[name], quantity: areaSqm / 10_000, unit: 'HECTARES', maturity });
-      }
-    }
-    const beacons = r.claimants[0].beaconTokens;
-    const read = trees.length + crops.length;
-    if (r.unparsedLines.length > 0 || read !== r.items.length || (read === 0 && beacons.length === 0)) {
-      unparsed.push(line);
-      continue;
-    }
-    claimant.trees.push(...trees);
-    claimant.crops.push(...crops);
-    for (const b of beacons) if (!claimant.beaconTokens.includes(b)) claimant.beaconTokens.push(b);
-  }
-  return { claimant, unparsed };
-}
-
-/** STUB until the valuation upgrade: no lines, zero totals. */
-export function emptyCompensation(inventory: FieldInventory): CompensationResult {
-  const tokens = inventory.claimants.map((c) => c.token);
   return {
-    lines: [],
-    byClaimant: Object.fromEntries(tokens.map((t) => [t, { buildingsKobo: 0, treesKobo: 0, cropsKobo: 0, totalKobo: 0 }])),
-    totalsByClaimant: Object.fromEntries(tokens.map((t) => [t, 0])),
-    grandTotalKobo: 0,
-    rateTableName: 'SAMPLE RATES — Not an official statutory schedule',
+    claimant: {
+      token,
+      ...(area !== undefined ? { landAreaSqm: area } : {}),
+      ...(use ? { landUse: use } : {}),
+      ...(plotToken ? { plotToken } : {}),
+      ...(gpsToken ? { gpsToken } : {}),
+      beaconTokens: [...new Set([...beaconRefs(c).flatMap((b) => tokenFor(b) ?? []), ...notes.beaconTokens])],
+      buildings: [...valid(c.buildings, (r) => building.safeParse(r).data, 'buildings'), ...notes.buildings],
+      trees: [...valid(c.trees, (r) => tree.safeParse(r).data, 'trees'), ...notes.trees],
+      crops: [...valid(c.crops, (r) => crop.safeParse(r).data, 'crops'), ...notes.crops],
+    },
+    unparsed: notes.unparsed,
+    rejected,
+    conflictingArea: formArea !== undefined && notes.landAreaSqm !== undefined && formArea !== notes.landAreaSqm,
   };
 }

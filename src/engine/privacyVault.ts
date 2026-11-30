@@ -6,6 +6,7 @@ export interface NewEntity {
   value: string;
   source: DetectionSource;
   claimant?: boolean;
+  prefix?: 'COMMUNITY';
 }
 
 export interface Stored {
@@ -31,7 +32,8 @@ interface Span {
 
 const TOKEN = /\[[A-Z]+(?:_[A-Z]+)*_\d+\]/g;
 const DIGIT_TYPES: ReadonlySet<EntityType> = new Set(['PHONE', 'ACCOUNT', 'BVN_NIN']);
-const isNamed = (t: EntityType) => t === 'PERSON' || t === 'COMPANY';
+/** Entities also recognised by part of their name. */
+const isNamed = (e: Pick<Stored, 'type' | 'token'>) => e.type === 'PERSON' || e.type === 'COMPANY' || e.token.startsWith('[COMMUNITY_');
 const collapse = (s: string) => s.trim().replace(/\s+/g, ' ');
 
 function digitKey(s: string): string {
@@ -117,6 +119,21 @@ export class PrivacyVault {
     this.#render();
   }
 
+  /**
+   * The token for one form row. Two rows with the same name get different tokens,
+   * so their totals stay apart. Locking the same form again gives the same tokens.
+   */
+  claimant(name: string, used: ReadonlySet<string>): string {
+    const value = collapse(stripTitles(name)) || collapse(name);
+    const key = value.toLowerCase();
+    const known = this.#entities.find((e) => e.type === 'PERSON' && !used.has(e.token) && e.value.toLowerCase() === key);
+    if (known) return known.token;
+    const token = this.#nextToken('CLAIMANT');
+    this.#entities.push({ id: token.slice(1, -1), type: 'PERSON', value, aliases: [], token, source: 'RULES', allowed: false });
+    this.#render();
+    return token;
+  }
+
   /** Run the rules until nothing they recognise is left in the masked text. */
   addRuleMatches(): void {
     for (let pass = 0; pass < 4; pass++) {
@@ -199,18 +216,18 @@ export class PrivacyVault {
   }
 
   /** Checks every decoded string in the payload, so JSON escapes can't hide a value. */
-  leakScan(payloadJson: string, options: { allow?: string[] } = {}): LeakScanResult {
+  leakScan(payloadJson: string, options: { allow?: string[]; vocabulary?: ReadonlySet<string> } = {}): LeakScanResult {
     const own = new Map(this.#entities.map((e) => [e.id, e.allowed]));
     const { allow } = options;
     if (allow) for (const e of this.#entities) e.allowed = allow.includes(e.id);
     try {
-      return this.#scan(payloadJson);
+      return this.#scan(payloadJson, options.vocabulary);
     } finally {
       for (const e of this.#entities) e.allowed = own.get(e.id) ?? false;
     }
   }
 
-  #scan(payloadJson: string): LeakScanResult {
+  #scan(payloadJson: string, vocabulary: ReadonlySet<string> = new Set()): LeakScanResult {
     const strings: string[] = [];
     const numbers: string[] = [];
     const walk = (v: unknown): void => {
@@ -231,6 +248,7 @@ export class PrivacyVault {
 
     const leaks = new Map<string, string>();
     for (const raw of strings) {
+      if (vocabulary.has(raw)) continue;
       const text = this.#withoutAllowed(raw).replace(TOKEN, '•');
       const digitRuns = (text.match(/\d(?:[\s().-]{0,2}\d){6,}/g) ?? []).map(digitKey);
       for (const e of this.#entities) {
@@ -277,7 +295,7 @@ export class PrivacyVault {
       if (![same.value, ...same.aliases].some((v) => v.toLowerCase() === value.toLowerCase())) same.aliases.push(value);
       return same;
     }
-    if (isNamed(item.type)) {
+    if (item.type === 'PERSON' || item.type === 'COMPANY') {
       const parts = nameParts(value);
       const owner =
         parts.length > 0
@@ -292,7 +310,7 @@ export class PrivacyVault {
         return owner;
       }
     }
-    const prefix = item.claimant && item.type === 'PERSON' ? 'CLAIMANT' : item.type;
+    const prefix = item.prefix ?? (item.claimant && item.type === 'PERSON' ? 'CLAIMANT' : item.type);
     const stored: Stored = { id: '', type: item.type, value, aliases: [], token: this.#nextToken(prefix), source: item.source, allowed: false };
     stored.id = stored.token.slice(1, -1);
     this.#entities.push(stored);
@@ -311,7 +329,7 @@ export class PrivacyVault {
   }
 
   #allParts(e: Stored): string[] {
-    return isNamed(e.type) ? nameParts(e.value) : [];
+    return isNamed(e) ? nameParts(e.value) : [];
   }
 
   /** Name parts to act on. An allowed name gives up parts it shares with a masked name. */
@@ -322,12 +340,12 @@ export class PrivacyVault {
     return parts.filter((p) => !protectedParts.has(p));
   }
 
-  #find(text: string, value: string, e: Pick<Stored, 'source' | 'type'>): { start: number; end: number }[] {
+  #find(text: string, value: string, e: Pick<Stored, 'source' | 'type' | 'token'>): { start: number; end: number }[] {
     const run = (re: RegExp) => [...text.matchAll(re)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
     const hits = run(pattern(value));
     // A person may highlight part of a word, and a reference may touch other
     // characters. Plain words keep strict boundaries ("Aba" is not "Abandoned").
-    const loose = e.source === 'USER' || (!isNamed(e.type) && /\d/.test(value));
+    const loose = e.source === 'USER' || (!isNamed(e) && /\d/.test(value));
     return hits.length === 0 && loose ? run(pattern(value, false)) : hits;
   }
 
@@ -337,10 +355,10 @@ export class PrivacyVault {
       const token = e.allowed ? null : e.token;
       for (const v of [e.value, ...e.aliases]) {
         // A one-word alias that another masked name still uses is not freed by unmasking.
-        if (e.allowed && isNamed(e.type) && nameParts(v).length > 0 && v !== e.value && !nameParts(v).every((p) => this.#partsOf(e).includes(p))) continue;
+        if (e.allowed && isNamed(e) && nameParts(v).length > 0 && v !== e.value && !nameParts(v).every((p) => this.#partsOf(e).includes(p))) continue;
         for (const hit of this.#find(text, v, e)) candidates.push({ ...hit, token });
       }
-      for (const p of this.#partsOf(e)) for (const hit of this.#find(text, p, { source: 'RULES', type: e.type })) candidates.push({ ...hit, token });
+      for (const p of this.#partsOf(e)) for (const hit of this.#find(text, p, { source: 'RULES', type: e.type, token: e.token })) candidates.push({ ...hit, token });
     }
     // Longest first. Array order (registration order) breaks ties.
     candidates.sort((a, b) => b.end - b.start - (a.end - a.start));
@@ -375,7 +393,7 @@ export class PrivacyVault {
     let out = text;
     for (const e of this.#entities) {
       if (!e.allowed) continue;
-      const aliases = e.aliases.filter((a) => !isNamed(e.type) || nameParts(a).every((p) => this.#partsOf(e).includes(p)));
+      const aliases = e.aliases.filter((a) => !isNamed(e) || nameParts(a).every((p) => this.#partsOf(e).includes(p)));
       for (const v of [e.value, ...aliases, ...this.#partsOf(e)]) out = out.replace(pattern(v), '•');
     }
     return out;

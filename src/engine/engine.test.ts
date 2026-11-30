@@ -2,12 +2,9 @@
 import { initializeApp } from 'firebase/app';
 import { getAI, GoogleAIBackend } from 'firebase/ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AuditOutcome, MaskedText, OfficeAuditReport, TelemetryEvent } from './contract';
-import { PreferOnDevice } from './hybridAi';
+import type { AuditOutcome, Building, OfficeAuditReport, TelemetryEvent } from './contract';
 import { createEngine, type EngineDeps } from './index';
 import { memoryStore } from './storage';
-import { structureField } from './tasks/structureField';
-import { Telemetry } from './telemetry';
 import { SITE, SITE_SECRETS, TENANCY, TENANCY_SECRETS } from './testFixtures';
 
 const ai = getAI(initializeApp({ apiKey: 'fake', projectId: 'fake', appId: 'fake' }, 'engine-test'), { backend: new GoogleAIBackend() });
@@ -190,16 +187,25 @@ describe('with Gemini Nano', () => {
     const e = make();
     await e.lockLocally({ mode: 'OFFICE', text: TENANCY });
     await e.lockLocally({ mode: 'FIELD', fieldForm: SITE });
-    const masked = prompts.filter((p) => p.includes('Summarise each clause') || p.includes('Turn these field notes'));
-    expect(masked.length).toBeGreaterThanOrEqual(1);
+    const masked = prompts.filter((p) => p.includes('Summarise each clause') || p.includes('Rewrite these field notes'));
+    expect(masked.length).toBeGreaterThanOrEqual(2);
     expect(leaked([...TENANCY_SECRETS, ...SITE_SECRETS], masked)).toEqual([]);
   });
 
-  it('rejects an invented count from the model', async () => {
-    stubNano(() => JSON.stringify({ items: [{ line: 0, claimantToken: '[CLAIMANT_01]', name: 'Cocoa', count: 900 }] }));
-    const notes = 'cocoa roughly 40 by the river';
-    const r = await structureField(notes as MaskedText, [{ token: '[CLAIMANT_01]', beaconTokens: [] }], new PreferOnDevice(ai), new Telemetry(), false);
-    expect(r).toMatchObject({ items: [], unparsedLines: [notes] });
+  it('uses a faithful rewrite of a note and rejects an invented one', async () => {
+    const lock = async (text: string) => {
+      stubNano((p) => (p.includes('Rewrite these') ? JSON.stringify({ lines: [{ line: 0, text }] }) : '{"entities":[]}'));
+      const e = make();
+      const r = await e.lockLocally({ mode: 'FIELD', fieldForm: { claimants: [{ ...SITE.claimants[2], notes: 'cocoa wey don mature reach 40' }] } });
+      return r;
+    };
+    const good = await lock('40 mature cocoa');
+    expect(good.inventory).toMatchObject({ claimants: [{ trees: [{ species: 'COCOA', count: 40 }] }], unparsedLines: [] });
+    expect(good.compensation!.grandTotalKobo).toBe(40 * 1_200_000);
+    const bad = await lock('900 mature cocoa');
+    expect(bad.inventory!.unparsedLines).toHaveLength(1);
+    expect(bad.compensation!.grandTotalKobo).toBe(0);
+    expect(bodies).toEqual([]);
   });
 });
 
@@ -220,7 +226,7 @@ describe('field flow, offline, no Gemini Nano', () => {
     expect(lock.inventory?.claimants.map((c) => c.token).sort()).toEqual(tokens);
     expect(lock.inventory?.claimants.map((c) => c.token)).toEqual(tokens);
     const [one, two, three] = lock.inventory!.claimants;
-    expect(one).toMatchObject({ landAreaSqm: 1000, landUse: 'MIXED', plotToken: '[PLOT_REF_01]', gpsToken: '[GPS_01]', buildings: SITE.claimants[0].buildings });
+    expect(one).toMatchObject({ landAreaSqm: 800, landUse: 'MIXED', plotToken: '[PLOT_REF_01]', gpsToken: '[GPS_01]', buildings: SITE.claimants[0].buildings });
     expect(one.beaconTokens).toHaveLength(2);
     expect(one.trees.map((t) => [t.species, t.count])).toEqual([['COCOA', 45], ['OIL_PALM', 12], ['PLANTAIN_BANANA', 20]]);
     expect(two.crops.map((c) => [c.crop, c.quantity])).toEqual([['RICE', 0.5], ['CASSAVA', 0.2]]);
@@ -228,9 +234,16 @@ describe('field flow, offline, no Gemini Nano', () => {
     const lines = lock.inventory!.unparsedLines;
     // "45" is both a plot number and a count. Only the plot is masked.
     expect(lines[0].claimantToken).toBe(one.token);
-    expect(lines[0].line).toMatch(/^45 mature cocoa near \[ADDRESS_\d+\] stream$/);
+    expect(lines[0].line).toMatch(/^45 mature cocoa near \[COMMUNITY_01\] stream$/);
     expect(lines.map((l) => l.line)).toContain('Borehole x1');
-    expect(lock.compensation!.totalsByClaimant).toEqual({ [one.token]: 0, [two.token]: 0, [three.token]: 0 });
+    expect(lock.compensation!.byClaimant).toEqual({
+      [one.token]: { buildingsKobo: 1_124_550_000, treesKobo: 69_800_000, cropsKobo: 0, totalKobo: 1_194_350_000 },
+      [two.token]: { buildingsKobo: 0, treesKobo: 0, cropsKobo: 120_000_000, totalKobo: 120_000_000 },
+      [three.token]: { buildingsKobo: 0, treesKobo: 0, cropsKobo: 0, totalKobo: 0 },
+    });
+    expect(lock.compensation!.grandTotalKobo).toBe(1_314_350_000);
+    expect(lock.checklist.map((c) => c.id)).toContain(`density-COCOA-${one.token}`);
+    expect(lock.vault.maskedText).toContain('[COMMUNITY_01]');
     const label = `${three.token}: GPS not recorded`;
     expect(lock.checklist).toContainEqual({ id: `gps-${three.token}`, label, severity: 'warning', claimantToken: three.token });
     expect(e.getShorthandTips().length).toBeGreaterThan(0);
@@ -250,6 +263,60 @@ describe('field flow, offline, no Gemini Nano', () => {
     expect(leaked(SITE_SECRETS, [...bodies, ...synced])).toEqual([]);
     expect(queue).toEqual([1, 0]);
     expect(offline).toEqual([true, false]);
+  });
+
+  it('never lets a row id or an unlisted field reach the cloud', async () => {
+    const e = make();
+    const rogue = { ...SITE.claimants[0].buildings[0], note: 'keys with Zubelum' } as Building;
+    await e.lockLocally({ mode: 'FIELD', fieldForm: { claimants: [{ ...SITE.claimants[0], buildings: [rogue] }] } });
+    const { payloadJson, scan } = e.buildPayloadPreview();
+    expect(scan.ok).toBe(true);
+    expect(leaked(['Zubelum', 'row-Emeka', 'b-Okafor', '"id"'], [payloadJson])).toEqual([]);
+  });
+
+  it('keeps the totals of two claimants with the same name apart, and their tokens stable', async () => {
+    const e = make();
+    const row = (count: number) => ({ ...SITE.claimants[2], notes: `${count} mature cocoa` });
+    const form = { claimants: [row(1), row(2), { ...row(3), name: 'Musa' }] };
+    const lock = await e.lockLocally({ mode: 'FIELD', fieldForm: form });
+    const t = ['[CLAIMANT_01]', '[CLAIMANT_02]', '[CLAIMANT_03]'];
+    expect(lock.inventory!.claimants.map((c) => c.token)).toEqual(t);
+    expect(lock.compensation!.totalsByClaimant).toEqual({ [t[0]]: 1_200_000, [t[1]]: 2_400_000, [t[2]]: 3_600_000 });
+    expect(lock.checklist.map((c) => c.id)).toContain('shared-names');
+    expect(t.map((x) => e.rehydrateText(x))).toEqual(['Musa Danladi', 'Musa Danladi', 'Musa']);
+    expect(e.buildPayloadPreview().scan.ok).toBe(true);
+    expect((await e.lockLocally({ mode: 'FIELD', fieldForm: form })).inventory!.claimants.map((c) => c.token)).toEqual(t);
+  });
+
+  it('copes with people named after things in the schedule', async () => {
+    const e = make();
+    const row = { ...SITE.claimants[0], phone: '', name: 'Mrs. Grace Field', familyOrCommunity: 'Mango clan', trees: [{ id: 'm', species: 'MANGO' as const, count: 3, maturity: 'MATURE' as const }] };
+    const lock = await e.lockLocally({ mode: 'FIELD', fieldForm: { claimants: [row] } });
+    expect(lock.vault.maskedText).toMatch(/^Claimant 1: Mrs. \[CLAIMANT_01\]\nFamily or community: \[COMMUNITY_01\]\n/);
+    const { scan, payloadJson } = e.buildPayloadPreview();
+    expect(scan).toEqual({ ok: true, leaks: [], allowedUnmasked: [] });
+    expect(payloadJson).toContain('"species": "MANGO"');
+    expect(payloadJson).not.toContain('Grace');
+    replies = [JSON.stringify(field)];
+    expect((await e.runCloudAudit()).status).toBe('done');
+    expect(synced).toHaveLength(1);
+  });
+
+  it('keeps a claimant whose name is made of ordinary words', async () => {
+    const e = make();
+    const lock = await e.lockLocally({ mode: 'FIELD', fieldForm: { claimants: [{ ...SITE.claimants[2], name: 'The Landlord' }] } });
+    expect(lock.inventory!.claimants).toHaveLength(1);
+    expect(lock.vault.maskedText).not.toContain('The Landlord');
+  });
+
+  it('leaves incomplete rows out of the valuation and says so', async () => {
+    const e = make();
+    const noRoof = { ...SITE.claimants[0].buildings[0], roof: '' } as unknown as Building;
+    const form = { claimants: [{ ...SITE.claimants[0], notes: 'Shop 20sqm', buildings: [noRoof], trees: [{ id: 'x', species: 'COCOA' as const, count: -5, maturity: 'MATURE' as const }] }] };
+    const lock = await e.lockLocally({ mode: 'FIELD', fieldForm: form });
+    expect(lock.compensation!.grandTotalKobo).toBe(0);
+    expect(lock.checklist.map((c) => c.id)).toEqual(expect.arrayContaining(['specs-[CLAIMANT_01]', 'rows-[CLAIMANT_01]', 'unparsed-[CLAIMANT_01]']));
+    expect(lock.checklist.find((c) => c.id.startsWith('specs'))!.label).toContain('2 building(s)');
   });
 
   it('finishes after a refresh and restores the right names', async () => {

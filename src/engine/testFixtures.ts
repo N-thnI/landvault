@@ -55,7 +55,7 @@ export const SITE: FieldFormInput = {
       plotNumber: '45',
       beaconIds: ['SC/1234', 'SC/1235'],
       gps: '6.45123, 3.39456',
-      landAreaSqm: 1000,
+      landAreaSqm: 800,
       landUse: 'MIXED',
       titleOrTenureNote: 'C of O No. LS/D/4471/2016, bought from Sunrise Farms Limited',
       buildings: [

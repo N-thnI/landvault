@@ -5,7 +5,7 @@
 | Task | Mode requested | Where it runs | What it sees |
 |---|---|---|---|
 | Find names and places | Rules, then `ONLY_ON_DEVICE` | Browser, Gemini Nano | Raw text, which never leaves the device |
-| Structure field notes | Parser, then `PREFER_ON_DEVICE` | Browser | Masked text |
+| Structure field notes | Form and shorthand parser, then `PREFER_ON_DEVICE` | Browser | Masked text |
 | Identify clauses | Rules, then `PREFER_ON_DEVICE` | Browser | Masked text |
 | Missing-items checklist | Rules | Browser | Masked text |
 | Compensation | No AI | TypeScript, integer kobo | Masked inventory and sample rates |
@@ -59,7 +59,7 @@ LandVault does not rely on the mode alone:
 - Rules can miss names and places, and may mask ordinary words. The user reviews the masked text before sending.
 - On-device AI needs desktop Chrome 139 or later with the model downloaded while online.
 - Nano accepts 9,216 tokens per request, so long documents are read in overlapping pieces.
-- The compensation rates are invented samples. A crop with no recorded maturity is valued at zero and flagged.
+- The compensation and density figures are invented samples. An item is valued only if every detail is recorded. Otherwise it is left out and flagged.
 - Scanned PDFs are detected but not read.
 
 ## Notes for the UI
@@ -71,4 +71,4 @@ LandVault does not rely on the mode alone:
 - Call `subscribeCompletedJobs` at startup: queued audits can finish after a refresh. `subscribeQueue` reports saved jobs.
 - `parseFile` rejects unsupported file types and damaged files, and `enableOnDeviceModel` rejects when the browser has no model. Show the message.
 - Create one engine per page. `reset()` discards the token map and any queued audits.
-- `SHORTHAND_TIPS` is exported from `src/engine` for the "Notepad tips" popover.
+- `getShorthandTips()` returns examples for the "Notepad tips" popover. `parseNotes` in `src/engine/shorthand.ts` reads them.

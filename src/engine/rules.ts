@@ -11,16 +11,16 @@ export interface RuleMatch {
 
 /** Titles and company suffixes never identify anyone on their own. */
 const TITLES =
-  'mr mrs ms miss dr chief alhaji alhaja otunba engr barr barrister prof professor pastor rev reverend oba igwe eze mallam malam sir lady hon honourable esv surv arc prince princess elder madam mama papa pa baba iya nna nne deacon deaconess hrh'.split(
+  'mr mrs ms miss dr chief alhaji alhaja otunba engr barr barrister prof professor pastor rev reverend oba igwe eze mallam malam sir lady hon honourable esv surv arc prince princess esq elder madam mama papa pa baba iya nna nne deacon deaconess hrh'.split(
     ' ',
   );
 const SUFFIXES =
-  'ltd limited plc nig nigeria nigerian enterprises enterprise llp co company inc sons brothers ventures chambers properties property estate estates associates partners bank homes global international services service investment investments resources holdings group trust realty construction farms farm and the of for'.split(
+  'ltd limited plc nig nigeria nigerian enterprises enterprise llp co company inc sons brothers ventures chambers properties property estate estates associates partners bank homes global international services service investment investments resources holdings group trust realty construction farms farm family clan kingdom compound heirs and the of for'.split(
     ' ',
   );
 /** Document words that look like names when capitalised. */
 const DOCUMENT_WORDS =
-  'landlord tenant lessor lessee claimant claimants assignor assignee witness guarantor caretaker agent owner occupier party parties premises agreement tenancy lease deed assignment rent review term clause schedule whereas between now this that name address phone telephone tel email date signed signature sealed delivered presence occupation account number no plot block beacon beacons gps survey plan certificate occupancy title state local government area village community town street road notes site valuation report valuer surveyor lawyer solicitor missing unknown section article commencement payment termination notice covenants covenant repairs repair deposit use user subletting insurance dispute resolution governing law general provisions by in on at to from with is are shall may will must can agrees agreed covenants hereby further also not was her his their its he she they each any all if where when upon both said above named hereinafter hereby nin bvn mobile contact description property building bungalow borehole cocoa cassava plantain oil palm mature immature seedling trees crops next kin'.split(
+  'landlord tenant lessor lessee claimant claimants assignor assignee witness guarantor caretaker agent owner occupier party parties premises agreement tenancy lease deed assignment rent review term clause schedule whereas between now this that name address phone telephone tel email date signed signature sealed delivered presence occupation account number no plot block beacon beacons gps survey plan certificate occupancy title state local government area village community town street road notes site valuation report valuer surveyor lawyer solicitor missing unknown section article commencement payment termination notice covenants covenant repairs repair deposit use user subletting insurance dispute resolution governing law general provisions by in on at to from with is are shall may will must can agrees agreed covenants hereby further also not was her his their its he she they each any all if where when upon both said above named hereinafter hereby nin bvn mobile contact family community description property building bungalow borehole cocoa cassava plantain oil palm mature immature seedling trees crops next kin'.split(
     ' ',
   );
 export const NAME_STOPWORDS: ReadonlySet<string> = new Set([...TITLES, ...SUFFIXES]);
@@ -128,7 +128,7 @@ const RULES: Rule[] = [
     type: 'TITLE_REF',
     confidence: 0.95,
     re: rx(
-      `(?:C\\s?of\\s?O|C/O|Certificate\\s+of\\s+Occupancy|R\\s?of\\s?O|Right\\s+of\\s+Occupancy|Survey\\s+Plan|Plan|File|Title|Deed)\\s*(?:(?:No|Number|Ref|Reference|Nos)\\.?)?\\s*[:#]?\\s*(${REF})`,
+      `(?:C\\s?of\\s?O|C/O|Certificate\\s+of\\s+Occupancy|R\\s?of\\s?O|Right\\s+of\\s+Occupancy|Survey\\s+Plan|Plan|File|Title|Deed)\\s*(?:(?:[Nn]o|NO|[Nn]umber|[Rr]ef|REF|[Rr]eference|[Nn]os)\\.?)?\\s*[:#]?\\s*(${REF})`,
     ),
     accept: (v) => /[/\-]/.test(v) || digits(v).length >= 3,
   },
@@ -241,7 +241,7 @@ function cleanName(value: string): { value: string; offset: number } | undefined
   while (j < tokens.length && !CUT_WORDS.has(bare(tokens[j].text)) && !TITLES.includes(bare(tokens[j].text))) j++;
   // A company keeps words such as "Property" in the middle of its name.
   const tail = tokens.at(-1);
-  if (tail && NAME_STOPWORDS.has(bare(tail.text)) && !TITLES.includes(bare(tail.text))) j = tokens.length;
+  if (tail && NAME_STOPWORDS.has(bare(tail.text)) && !CUT_WORDS.has(bare(tail.text)) && !TITLES.includes(bare(tail.text))) j = tokens.length;
   if (i >= j) return undefined;
   const start = tokens[i].at;
   const last = tokens[j - 1];
