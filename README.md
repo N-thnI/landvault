@@ -1,5 +1,7 @@
 # LandVault
 
+**Live app:** https://landvault-d6fc4.web.app
+
 **LandVault lets estate surveyors, valuers and property lawyers use cloud AI on confidential land files without the
 cloud seeing who or where. It keeps working in the field with no signal.**
 
@@ -87,7 +89,7 @@ person, company and place in the sample data is fictional.
 ## Run it
 
 Needs Node 22 or later and a Firebase project with AI Logic (Gemini Developer API), Firestore, Anonymous sign-in,
-App Check (reCAPTCHA v3) and Hosting.
+App Check (reCAPTCHA Enterprise) and Hosting.
 
 ```sh
 npm install
