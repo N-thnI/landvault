@@ -1,7 +1,8 @@
 import { initializeApp } from 'firebase/app';
 import { getAI, GoogleAIBackend } from 'firebase/ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CloudOnly, OnDeviceOnly, OnDeviceUnavailableError, readModelStatus } from './hybridAi';
+import type { MaskedText } from './contract';
+import { BLOCKED_ENDPOINT, CloudOnly, OnDeviceOnly, OnDeviceUnavailableError, PreferOnDevice, readModelStatus } from './hybridAi';
 
 const app = initializeApp({ apiKey: 'fake', projectId: 'fake', appId: 'fake' }, 'hybrid-test');
 const ai = getAI(app, { backend: new GoogleAIBackend() });
@@ -53,4 +54,29 @@ describe('type guard', () => {
     const call = () => cloud.generate('Chief Emeka Okafor');
     expect(call).toBeTypeOf('function');
   });
+});
+
+describe('blocked endpoint', () => {
+  // The model API passes the readiness check, then disappears before the SDK call.
+  beforeEach(() => {
+    vi.stubGlobal('LanguageModel', {
+      availability: async () => {
+        vi.stubGlobal('LanguageModel', undefined);
+        return 'available';
+      },
+    });
+  });
+
+  for (const [name, call] of [
+    ['OnDeviceOnly', () => new OnDeviceOnly(ai).generate('raw')],
+    ['PreferOnDevice', () => new PreferOnDevice(ai).generate('masked' as MaskedText)],
+  ] as const) {
+    it(`${name} can only reach an unroutable host`, async () => {
+      await expect(call()).rejects.toThrow();
+      for (const [url] of fetchSpy.mock.calls as unknown as [unknown][]) {
+        expect(new URL(String(url)).origin).toBe(BLOCKED_ENDPOINT);
+      }
+      expect(fetchSpy).toHaveBeenCalled();
+    });
+  }
 });
