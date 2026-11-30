@@ -91,7 +91,7 @@ App Check (reCAPTCHA v3) and Hosting.
 
 ```sh
 npm install
-cp .env.example .env.local   # add your Firebase values and set VITE_USE_MOCK_ENGINE=false
+cp .env.example .env.local   # add your Firebase values
 npm run dev
 npm test
 npm run build && npx firebase-tools deploy
