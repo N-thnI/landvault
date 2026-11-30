@@ -37,6 +37,13 @@ import { byteLength, Emitter, Telemetry } from './telemetry';
 
 const LONG_DOCUMENT = 60_000;
 const RETRY_MS = 30_000;
+/** If masking took longer than this, skip the optional clause summaries so locking does not drag on. */
+const SLOW_DEVICE_MS = 20_000;
+
+/** What the form cannot mask exactly: title notes, shorthand notes and any extra text. */
+function freeText(people: FieldFormInput['claimants'], extra?: string): string {
+  return [...people.flatMap((c) => [c.titleOrTenureNote, c.notes]), extra].filter((s) => s?.trim()).join('\n');
+}
 
 interface StoredJob extends QueuedJob {
   payload: MaskedText;
@@ -154,9 +161,9 @@ class Engine implements LandVaultEngine {
   }
 
   async #lockOffice(text: string): Promise<LockResult> {
-    const complete = await this.#maskDocument(text, []);
+    const { complete, ms } = await this.#maskDocument(text, []);
     const masked = this.#vault.maskedText;
-    const clauses = await identifyClauses(masked, this.#prefer, this.#telemetry, this.isOffline());
+    const clauses = await identifyClauses(masked, this.#prefer, this.#telemetry, this.isOffline(), ms < SLOW_DEVICE_MS);
     const checklist = this.#recordChecklist(masked, () => officeChecklist(masked));
     if (!complete) checklist.unshift(rulesOnlyWarning());
     return { mode: 'OFFICE', vault: this.#vault.state(), checklist, clauses, usedRulesOnly: !complete };
@@ -173,7 +180,7 @@ class Engine implements LandVaultEngine {
       used.add(token);
       return token;
     });
-    const complete = await this.#maskDocument(text, people.flatMap(knownEntities));
+    const { complete } = await this.#maskDocument(text, people.flatMap(knownEntities), freeText(people, extra));
 
     const inventory: FieldInventory = { claimants: [], unparsedLines: [] };
     const facts = new Map<string, ClaimantFacts>();
@@ -206,16 +213,17 @@ class Engine implements LandVaultEngine {
     return { mode: 'FIELD', vault: this.#vault.state(), checklist, inventory, compensation, usedRulesOnly: !complete };
   }
 
-  /** Returns true when the on-device model checked the whole text. */
-  async #maskDocument(text: string, known: NewEntity[]): Promise<boolean> {
+  /** Complete when the on-device model checked the whole text. */
+  async #maskDocument(text: string, known: NewEntity[], fieldNotes?: string): Promise<{ complete: boolean; ms: number }> {
     this.#vault.setText(text);
     // One at a time, so claimant numbers follow the form: row 1 is [CLAIMANT_01].
     for (const entity of known) this.#vault.add([entity]);
-    const { entities, complete } = await maskEntities(text, this.#device, this.#telemetry, this.isOffline());
+    const { entities, complete, ms } = // Form fields are masked exactly, so in Field mode the model reads only what was typed freely.
+      await maskEntities(fieldNotes ?? text, this.#device, this.#telemetry, this.isOffline(), fieldNotes !== undefined);
     this.#vault.addRuleMatches();
     this.#vault.add(entities);
     this.#vault.addRuleMatches();
-    return complete;
+    return { complete, ms };
   }
 
   #recordChecklist<T>(masked: MaskedText, run: () => T): T {

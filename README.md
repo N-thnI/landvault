@@ -30,7 +30,7 @@ names, plots and coordinates can't go there.
 
 | Task | Mode | Runs | Sees |
 |---|---|---|---|
-| Mask names and places | Rules, then `ONLY_ON_DEVICE` | Browser (Gemini Nano) | Raw text, which never leaves the device |
+| Mask names and places | Rules, then `ONLY_ON_DEVICE` | Browser (Gemini Nano) | Raw text, which never leaves the device. In Field mode, Nano reads only the free-text notes |
 | Structure field notes | Form and parser, then `PREFER_ON_DEVICE` | Browser | Masked text |
 | Identify clauses | Rules, then `PREFER_ON_DEVICE` | Browser | Masked text |
 | Missing-items checklist | Rules | Browser | Masked text |
@@ -109,6 +109,9 @@ Without Firebase values the app still captures, masks, values and exports. Only 
 3. Open LandVault and choose **Download on-device AI** while you are online. It can take several minutes.
 
 Without Nano, LandVault masks by rules and asks you to check the text.
+
+On integrated graphics, locking with Nano can take a minute or more. If masking is slow, LandVault skips the optional
+clause summaries. If Nano does not finish, the rules result stands and you are told to check it.
 
 ## Honest limitations
 

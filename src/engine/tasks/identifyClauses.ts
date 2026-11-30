@@ -24,11 +24,11 @@ export function findClauses(masked: MaskedText): ClauseInfo[] {
 }
 
 /** PREFER_ON_DEVICE on masked text, with cloud fallback off until the user has confirmed a preview. */
-export async function identifyClauses(masked: MaskedText, model: PreferOnDevice, telemetry: Telemetry, offline: boolean): Promise<ClauseInfo[]> {
+export async function identifyClauses(masked: MaskedText, model: PreferOnDevice, telemetry: Telemetry, offline: boolean, summarise = true): Promise<ClauseInfo[]> {
   const started = performance.now();
   const clauses = findClauses(masked);
   let used: 'ON_DEVICE' | 'RULES' = 'RULES';
-  if (clauses.length > 0 && (await readModelStatus()) === 'ready') {
+  if (summarise && clauses.length > 0 && (await readModelStatus()) === 'ready') {
     const input = cut(JSON.stringify(clauses), 8000);
     const ask = async (note = '') => {
       const prompt =
