@@ -158,8 +158,8 @@ describe('office flow without Gemini Nano', () => {
 
 describe('with Gemini Nano', () => {
   it('masks what the rules cannot see, with no network call', async () => {
-    const text = 'Meet at the blue mosque beside Iya Basira stall. Nothing else here.';
-    stubNano(() => JSON.stringify({ entities: [{ value: 'Iya Basira', type: 'PERSON' }, { value: 'blue mosque', type: 'ADDRESS' }, { value: 'Invented Person', type: 'PERSON' }] }));
+    const text = 'Meet at the blue mosque beside Basira stall. Nothing else here.';
+    stubNano(() => JSON.stringify({ entities: [{ value: 'Basira', type: 'PERSON' }, { value: 'blue mosque', type: 'ADDRESS' }, { value: 'Invented Person', type: 'PERSON' }] }));
     const e = make();
     const lock = await e.lockLocally({ mode: 'OFFICE', text });
     expect(lock.usedRulesOnly).toBe(false);
@@ -214,6 +214,7 @@ describe('field flow, offline, no Gemini Nano', () => {
     const lock = await e.lockLocally({ mode: 'FIELD', fieldForm: SITE });
     const tokens = ['[CLAIMANT_01]', '[CLAIMANT_02]', '[CLAIMANT_03]'];
     expect(lock.inventory?.claimants.map((c) => c.token).sort()).toEqual(tokens);
+    expect(lock.inventory?.claimants.map((c) => c.token)).toEqual(tokens);
     const [c1, c2, c3] = lock.inventory!.claimants.map((c) => c.token);
     const t = lock.compensation!.totalsByClaimant;
     expect(t[c1]).toBe((40 * 12_000 + 12 * 15_000 * 0.5 + 20 * 2_500 + 120 * 85_000) * 100);

@@ -57,6 +57,7 @@ describe('detect', () => {
     'The Landlord may terminate this agreement on three months notice.',
     'The Tenant shall keep the Premises in good repair.',
     'an Adequate supply',
+    'the Tenant Improvements shall remain',
     'dated 3rd day of March 2026',
     'SAMPLE RATES — not an official schedule',
     '[PERSON_01] met [PLOT_REF_01] and [CLAIMANT_12]',

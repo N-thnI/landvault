@@ -167,3 +167,46 @@ it('survives a save and restore', () => {
   expect(w.rehydrate('[CLAIMANT_01]')).toBe('Emeka Okafor');
   expect(JSON.stringify(v.snapshot())).not.toContain('text');
 });
+
+// Written to look like real files, not to suit the rules.
+describe('unfamiliar documents, rules alone', () => {
+  it.each([
+    [
+      `DEED OF ASSIGNMENT BETWEEN
+MR. TERKUMA IORLIAM of House 9, Gboko Road, Makurdi, Benue State (hereinafter called "THE ASSIGNOR")
+AND
+DR. (MRS.) EBELECHUKWU ANYAOGU-WILLIAMS of 22B Sir Kashim Ibrahim Way, Maiduguri ("THE ASSIGNEE")
+shown on Plan No. BN/1290/A of 12/06/2014 and registered as 34/34/112 at the Lands Registry.
+The consideration is ₦18,500,000.00 paid to Zenith Bank account 2087654321.
+Contact: t.iorliam@mail.example, 0705-555-0199.
+IN WITNESS WHEREOF: Barr. Okezie Nwachukwu-Eke, NBA seal 44512.`,
+      ['terkuma', 'iorliam', 'gboko', 'makurdi', 'benue', 'ebelechukwu', 'anyaogu', 'williams', 'kashim', 'maiduguri', 'bn/1290', '34/34/112', 'zenith', '2087654321', '0705', 'okezie', 'nwachukwu', '44512'],
+      ['₦18,500,000.00', '12/06/2014'],
+    ],
+    [
+      `Field notes. Mama Iyabo plot behind St. Peter's Church, Umuoma village. cocoa 45 mature, kola 6.
+Beacon SC/CB 7712 missing. GPS N06 27.123 E003 23.456. Owner Pa Ekundayo Fasoranti (son: Kayode) tel 0802 555 0142.
+Coordinates: 6.5244N 3.3792E. Plots 4, 5 and 6, Block XII, Alaba layout. Amount agreed N1250000000.
+Caretaker is Hadiza Yakubu. Next of kin Blessing Etuk. 2 bedroom bungalow 10m x 12m. Chief Osborne's borehole.`,
+      ['iyabo', 'peter', 'umuoma', '7712', '27.123', '23.456', 'ekundayo', 'fasoranti', 'kayode', '0142', '6.5244', '3.3792', 'plots 4', '5 and 6', 'xii', 'alaba', 'hadiza', 'yakubu', 'blessing', 'etuk', 'osborne'],
+      ['cocoa 45 mature, kola 6', 'N1250000000', '2 bedroom bungalow 10m x 12m'],
+    ],
+  ])('document %#', (text, secrets, kept) => {
+    const v = vault(text);
+    v.addRuleMatches();
+    expect(secrets.filter((x) => v.maskedText.toLowerCase().includes(x)), v.maskedText).toEqual([]);
+    expect(kept.filter((x) => !v.maskedText.includes(x)), v.maskedText).toEqual([]);
+    expect(v.leakScan(JSON.stringify({ d: v.maskedText })).leaks).toEqual([]);
+    expect(v.rehydrate(v.maskedText)).toBe(text);
+  });
+
+  it('masks a reference that touches other characters', () => {
+    const v = vault('ref27.123 E003', { type: 'GPS', value: '27.123 E', source: 'RULES' });
+    expect(v.maskedText).toBe('ref[GPS_01]003');
+  });
+
+  it('does not stretch a place name into another word', () => {
+    const v = vault('Abandoned land', { type: 'ADDRESS', value: 'Aba', source: 'RULES' });
+    expect(v.maskedText).toBe('Abandoned land');
+  });
+});

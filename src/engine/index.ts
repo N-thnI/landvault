@@ -217,7 +217,8 @@ class Engine implements LandVaultEngine {
   /** Returns true when the on-device model checked the whole text. */
   async #maskDocument(text: string, known: NewEntity[]): Promise<boolean> {
     this.#vault.setText(text);
-    this.#vault.add(known);
+    // One at a time, so claimant numbers follow the form: row 1 is [CLAIMANT_01].
+    for (const entity of known) this.#vault.add([entity]);
     const { entities, complete } = await maskEntities(text, this.#device, this.#telemetry, this.isOffline());
     this.#vault.addRuleMatches();
     this.#vault.add(entities);

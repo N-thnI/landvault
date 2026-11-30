@@ -11,7 +11,7 @@ export interface RuleMatch {
 
 /** Titles and company suffixes never identify anyone on their own. */
 const TITLES =
-  'mr mrs ms miss dr chief alhaji alhaja otunba engr barr barrister prof professor pastor rev reverend oba igwe eze mallam malam sir lady hon honourable esv surv arc prince princess elder madam mama papa deacon deaconess hrh'.split(
+  'mr mrs ms miss dr chief alhaji alhaja otunba engr barr barrister prof professor pastor rev reverend oba igwe eze mallam malam sir lady hon honourable esv surv arc prince princess elder madam mama papa pa baba iya nna nne deacon deaconess hrh'.split(
     ' ',
   );
 const SUFFIXES =
@@ -20,7 +20,7 @@ const SUFFIXES =
   );
 /** Document words that look like names when capitalised. */
 const DOCUMENT_WORDS =
-  'landlord tenant lessor lessee claimant claimants assignor assignee witness guarantor caretaker agent owner occupier party parties premises agreement tenancy lease deed assignment rent review term clause schedule whereas between now this that name address phone telephone tel email date signed signature sealed delivered presence occupation account number no plot block beacon beacons gps survey plan certificate occupancy title state local government area village community town street road notes site valuation report valuer surveyor lawyer solicitor missing unknown section article commencement payment termination notice covenants covenant repairs repair deposit use user subletting insurance dispute resolution governing law general provisions by in on at to from with is are was her his their its he she they each any all if where when upon both said above named hereinafter hereby nin bvn mobile contact description property building bungalow borehole cocoa cassava plantain oil palm mature immature seedling trees crops next kin'.split(
+  'landlord tenant lessor lessee claimant claimants assignor assignee witness guarantor caretaker agent owner occupier party parties premises agreement tenancy lease deed assignment rent review term clause schedule whereas between now this that name address phone telephone tel email date signed signature sealed delivered presence occupation account number no plot block beacon beacons gps survey plan certificate occupancy title state local government area village community town street road notes site valuation report valuer surveyor lawyer solicitor missing unknown section article commencement payment termination notice covenants covenant repairs repair deposit use user subletting insurance dispute resolution governing law general provisions by in on at to from with is are shall may will must can agrees agreed covenants hereby further also not was her his their its he she they each any all if where when upon both said above named hereinafter hereby nin bvn mobile contact description property building bungalow borehole cocoa cassava plantain oil palm mature immature seedling trees crops next kin'.split(
     ' ',
   );
 export const NAME_STOPWORDS: ReadonlySet<string> = new Set([...TITLES, ...SUFFIXES]);
@@ -46,8 +46,8 @@ export function stripTitles(value: string): string {
 const GIVEN_NAMES = new Set(
   (
     'emeka ngozi chinedu chidi chioma nneka ifeoma obinna ikenna kelechi uchenna amaka adaeze nkechi chukwuma chukwudi uche obi ' +
-    'ade adebayo adeola adewale ademola adeyemi folake funke bola bolanle babatunde tunde olumide olusegun segun oluwaseun seun kehinde taiwo yetunde ronke temitope tope wale kunle femi gbenga dapo sade shade bisi ayodele ayo tosin damilola ' +
-    'musa ibrahim abubakar aminu bello sani usman yusuf fatima aisha hauwa zainab halima garba suleiman abdullahi mohammed muhammed ahmed umar ' +
+    'ade adebayo adeola adewale ademola adeyemi folake funke bola bolanle babatunde tunde olumide olusegun segun oluwaseun seun kehinde iyabo kayode ekundayo taiwo yetunde ronke temitope tope wale kunle femi gbenga dapo sade shade bisi ayodele ayo tosin damilola ' +
+    'musa ibrahim abubakar aminu bello sani usman yusuf fatima hadiza yakubu aisha hauwa zainab halima garba suleiman abdullahi mohammed muhammed ahmed umar ' +
     'efe ese oghenekaro osaze osagie ovie ekaette effiong okon udo bassey ime ' +
     'okafor okeke okonkwo okoro okoye nwosu nwankwo eze onyekachi ezeh obi ojo oni adeleke ogunleye ogunbanjo afolabi balogun bakare akande akinola oladipo olawale salami lawal danjuma ogundipe adekunle adesina adeniyi igwe nnamdi ekwueme'
   ).split(/\s+/),
@@ -61,7 +61,7 @@ const S = '(?:[ \\t]+|[ \\t]*\\r?\\n[ \\t]*)'; // space or one line break
 const NAME = `${W}(?:${S}(?:[A-Z]\\.|${W})){0,3}`;
 const FULL_NAME = `${W}(?:${S}(?:[A-Z]\\.|${W})){1,3}`;
 const TITLE_RE = `(?:${[...new Set(TITLES.flatMap((t) => [t[0].toUpperCase() + t.slice(1), t.toUpperCase()]))].join('|')})`;
-const TITLED = `(?:${TITLE_RE}(?:\\.[ \\t]*|${S})(?:\\([A-Z][a-z]+\\.?\\)[ \\t]*)?)`;
+const TITLED = `(?:${TITLE_RE}(?:\\.[ \\t]*|${S})(?:\\([A-Za-z]+\\.?\\)[ \\t]*)?)`;
 const STREET =
   '(?:Street|STREET|St\\.|Road|ROAD|Rd\\.?|Avenue|AVENUE|Ave\\.?|Close|CLOSE|Crescent|CRESCENT|Cres\\.?|Drive|DRIVE|Lane|LANE|Way|WAY|Boulevard|Expressway|Layout|Estate|Quarters|Terrace)(?![\\p{L}])';
 const REF = '[A-Z0-9][A-Z0-9/.\\-]*\\d[A-Z0-9/.\\-]*';
@@ -113,9 +113,17 @@ const RULES: Rule[] = [
     confidence: 0.95,
     re: rx('(?<![\\d.])[+\\-]?\\d{1,2}\\.\\d{3,}\\s*°?\\s*[NS]?\\s*[,;/ ]\\s*(?:[Ll]on(?:g|gitude)?[:\\s]*)?[+\\-]?\\d{1,3}\\.\\d{3,}(?:\\s*°?\\s*[EW](?!\\p{L}))?'),
   },
-  { type: 'GPS', confidence: 0.9, re: rx('(?<![\\d.])[+\\-]?\\d{1,3}\\.\\d{3,}\\s*°?\\s*[NSEW](?!\\p{L})') },
+  { type: 'GPS', confidence: 0.9, re: rx('(?<![\\d.])[+\\-]?\\d{1,3}\\.\\d{3,}\\s*°?\\s*[NSEW](?![\\p{L}\\p{N}])') },
   { type: 'GPS', confidence: 0.9, re: rx('\\b(?:lat|latitude|lon|long|lng|longitude)\\b\\.?\\s*[:=]?\\s*([+\\-]?\\d{1,3}\\.\\d{2,})', 'i') },
-  { type: 'GPS', confidence: 0.9, re: rx('(?<![\\d.])\\d{6,7}(?:\\.\\d+)?\\s*m?\\s*[EN](?!\\p{L})(?:\\s*[,;]?\\s*\\d{6,7}(?:\\.\\d+)?\\s*m?\\s*[EN](?!\\p{L}))?') },
+  { type: 'GPS', confidence: 0.9, re: rx('(?<![\\d.])\\d{6,7}(?:\\.\\d+)?\\s*m?\\s*[EN](?![\\p{L}\\p{N}])(?:\\s*[,;]?\\s*\\d{6,7}(?:\\.\\d+)?\\s*m?\\s*[EN](?![\\p{L}\\p{N}]))?') },
+  {
+    type: 'GPS',
+    confidence: 0.95,
+    re: rx('\\b[NS]\\s*\\d{1,2}[°\\s]\\s*\\d{1,2}(?:\\.\\d+)?[\'′’]?(?:\\s*\\d{1,2}(?:\\.\\d+)?["″”])?\\s*[,;]?\\s*[EW]\\s*\\d{1,3}[°\\s]\\s*\\d{1,2}(?:\\.\\d+)?[\'′’]?(?:\\s*\\d{1,2}(?:\\.\\d+)?["″”])?'),
+  },
+  { type: 'GPS', confidence: 0.95, re: rx('\\b[NS]\\s*\\d{1,2}\\.\\d{3,}°?\\s*[,;]?\\s*[EW]\\s*\\d{1,3}\\.\\d{3,}') },
+  { type: 'TITLE_REF', confidence: 0.9, re: rx('\\bregistered\\s+as\\s+(?:No\\.?\\s*)?(\\d{1,5}/\\d{1,5}/\\d{1,6}[A-Z]?)', 'i') },
+  { type: 'OTHER', confidence: 0.85, re: rx('\\bseal\\s*(?:No\\.?)?\\s*[:#]?\\s*(\\d{3,8})', 'i') },
   {
     type: 'TITLE_REF',
     confidence: 0.95,
@@ -145,10 +153,10 @@ const RULES: Rule[] = [
     type: 'PLOT_REF',
     confidence: 0.92,
     re: rx(
-      '\\b(?:Plot|PLOT|plot)s?\\s+(?:(?:No|Number)\\.?\\s*)?(?:\\d{1,5}[A-Z]?|[A-Z]{1,3}[\\-/]?\\d{1,5})(?:[/\\-]\\w{1,6})*(?![\\d.]|\\s*(?:ha|sqm|hectares?|m2|m²|acres?)\\b)(?:\\s*,?\\s*Block\\s+\\w{1,5}\\b)?',
+      '\\b(?:Plot|PLOT|plot)s?\\s+(?:(?:No|Number)\\.?\\s*)?(?:\\d{1,5}[A-Z]?|[A-Z]{1,3}[\\-/]?\\d{1,5})(?:[/\\-]\\w{1,6})*(?![\\d.]|\\s*(?:ha|sqm|hectares?|m2|m²|acres?)\\b)(?:(?:\\s*,\\s*|\\s+and\\s+|\\s*&\\s*)\\d{1,5}[A-Z]?(?![\\d.]|\\s*(?:ha|sqm|hectares?|m2|m²|acres?)\\b))*(?:\\s*,?\\s*Block\\s+\\w{1,5}\\b)?',
     ),
   },
-  { type: 'PLOT_REF', confidence: 0.85, re: rx('\\b(?:Block|BLOCK|Flat|FLAT|Suite)\\s+(?:No\\.?\\s*)?(?:\\d{1,4}[A-Z]?|[A-Z]\\d{0,4})\\b') },
+  { type: 'PLOT_REF', confidence: 0.85, re: rx('\\b(?:Block|BLOCK|Flat|FLAT|Suite)\\s+(?:No\\.?\\s*)?(?:\\d{1,4}[A-Z]?|[A-Z]\\d{0,4}|[IVX]{1,6})\\b') },
   {
     type: 'ADDRESS',
     confidence: 0.92,
@@ -164,7 +172,7 @@ const RULES: Rule[] = [
     type: 'ADDRESS',
     confidence: 0.85,
     re: rx(
-      `\\b(${W}(?:[ \\-]${W}){0,2})[ \\t]+(?:State|STATE|LGA|L\\.G\\.A|Local\\s+Government|Village|Community|Town|Kingdom|Autonomous\\s+Community)(?!\\p{L})`,
+      `\\b(${W}(?:[ \\-]${W}){0,2})[ \\t]+(?:State|STATE|[Vv]illage|[Cc]ommunity|[Tt]own|[Ll]ayout|LGA|L\\.G\\.A|Local\\s+Government|Village|Community|Town|Kingdom|Autonomous\\s+Community)(?!\\p{L})`,
     ),
     name: true,
   },
@@ -174,6 +182,22 @@ const RULES: Rule[] = [
     confidence: 0.9,
     re: rx(
       `\\b((?:[A-Z][\\p{L}\\p{N}'’.\\-]*${S}(?:(?:&|and|of)${S})?){1,6}(?:\\(?(?:Nig|NIG|Nigeria|NIGERIA)\\.?\\)?${S})?(?:Ltd|LTD|Limited|LIMITED|Plc|PLC|LLP|Enterprises|ENTERPRISES|Ventures|VENTURES|Chambers|Associates|Properties|Bank))(?!\\p{L})`,
+    ),
+    name: true,
+  },
+  {
+    type: 'ADDRESS',
+    confidence: 0.85,
+    re: rx(
+      `(?<!\\p{L})((?:St\\.?[ \\t]+)?${W}(?:[ \\t]+${W}){0,3}[ \\t]+(?:Church|Cathedral|Mosque|Market|School|College|Hospital|Clinic|Palace|Hotel|Station|Barracks|River|Stream))(?!\\p{L})`,
+    ),
+    accept: (v) => !isGenericPhrase(v.replace(/\S+$/, '')) && !/^(?:The|A|An|No|Any|Open)\s+\S+$/.test(v),
+  },
+  {
+    type: 'PERSON',
+    confidence: 0.85,
+    re: rx(
+      `\\b(?:(?:[Cc]aretaker|[Oo]wner|[Ll]andlord|[Tt]enant|[Cc]laimant|[Ww]itness|[Aa]gent|[Ss]on|[Dd]aughter|[Ww]ife|[Hh]usband|[Bb]rother|[Ss]ister|[Ff]ather|[Mm]other|[Uu]ncle|[Aa]unt)(?:[ \\t]+(?:is|was|called|named)[ \\t]+|[ \\t]*[:\\-–][ \\t]*)|[Nn]ext of [Kk]in(?:[ \\t]+is)?[ \\t:\\-–]+)${TITLED}*(${NAME})`,
     ),
     name: true,
   },

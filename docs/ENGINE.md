@@ -1,0 +1,74 @@
+# LandVault engine
+
+## Routing
+
+| Task | Mode requested | Where it runs | What it sees |
+|---|---|---|---|
+| Find names and places | Rules, then `ONLY_ON_DEVICE` | Browser, Gemini Nano | Raw text, which never leaves the device |
+| Structure field notes | Parser, then `PREFER_ON_DEVICE` | Browser | Masked text |
+| Identify clauses | Rules, then `PREFER_ON_DEVICE` | Browser | Masked text |
+| Missing-items checklist | Rules | Browser | Masked text |
+| Compensation | No AI | TypeScript, integer kobo | Masked inventory and sample rates |
+| Audit memo or draft report | `ONLY_IN_CLOUD` | Cloud Gemini | The exact payload the user previewed |
+
+Cloud fallback for `PREFER_ON_DEVICE` is switched off while a document is being locked. At that point the user
+has not reviewed the masking or seen the preview, so even masked text stays on the device. Without Gemini Nano,
+the rules and the parser do the work.
+
+## Flow
+
+```mermaid
+flowchart LR
+  subgraph device["On the device"]
+    A["File or field form"] --> B["Rules"]
+    B --> C["Gemini Nano<br/>ONLY_ON_DEVICE"]
+    C --> D["Token map"]
+    D --> E["Masked text"]
+    E --> F["Structure, checklist,<br/>compensation"]
+    F --> G["Preview and leak scan"]
+    J["Restore real names"]
+    D -.-> J
+  end
+  G -->|"User confirms. Queued if offline."| H["Cloud Gemini<br/>ONLY_IN_CLOUD"]
+  H -->|"Report with tokens"| J
+  H -->|"Report with tokens"| K["Firestore"]
+```
+
+## Keeping raw text on the device
+
+In firebase 13.4.0 the SDK builds its on-device adapter only when the browser has `LanguageModel`. Without it,
+an `ONLY_ON_DEVICE` call is sent to the cloud. We reproduced this in Chrome with the API removed (`spike.html`).
+LandVault does not rely on the mode alone:
+
+1. Functions that can reach the cloud accept only the `MaskedText` type.
+2. Raw text goes only to `OnDeviceOnly`, which refuses to run unless Nano reports that it is available.
+3. That class uses an unroutable endpoint and an app with no real credentials, so a fallback has nowhere to go.
+
+## Keeping names out of the cloud
+
+- The payload is sent only if it is identical to the last preview. Any masking change requires a new preview.
+- The leak scan checks every string and number in the payload for full values, parts of names, reformatted
+  phone numbers, and anything the rules recognise. It runs again just before a queued audit is sent.
+- A value the user unmasks is listed in the preview. It applies to that document only.
+- Tokens are not reused until `reset()`, so a queued report cannot be restored with another person's name.
+- The token map, unmask choices and queue live in IndexedDB. Document text is not stored.
+- Firestore gets a record only after the user confirms a send, and only if it passes a scan that ignores unmask choices.
+
+## Limits
+
+- Rules can miss names and places, and may mask ordinary words. The user reviews the masked text before sending.
+- On-device AI needs desktop Chrome 139 or later with the model downloaded while online.
+- Nano accepts 9,216 tokens per request, so long documents are read in overlapping pieces.
+- The compensation rates are invented samples. A crop with no recorded maturity is valued at zero and flagged.
+- Scanned PDFs are detected but not read.
+
+## Notes for the UI
+
+- Call `buildPayloadPreview()` every time the modal opens. `runCloudAudit()` returns `blocked` without a current preview.
+- `entities` lists only those in the current document. A leak with an empty `value` is a message, not a leaked value.
+- When `usedRulesOnly` is true, ask the user to read the masked text. The checklist includes this warning.
+- Use `maskSelection(leak.value, 'OTHER')` to resolve a leak, then preview again.
+- Call `subscribeCompletedJobs` at startup: queued audits can finish after a refresh. `subscribeQueue` reports saved jobs.
+- `parseFile` rejects unsupported file types and damaged files, and `enableOnDeviceModel` rejects when the browser has no model. Show the message.
+- Create one engine per page. `reset()` discards the token map and any queued audits.
+- `SHORTHAND_TIPS` is exported from `src/engine` for the "Notepad tips" popover.

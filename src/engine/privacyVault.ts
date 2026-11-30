@@ -236,7 +236,7 @@ export class PrivacyVault {
       for (const e of this.#entities) {
         if (e.allowed) continue;
         for (const v of [e.value, ...e.aliases]) {
-          if (this.#find(text, v, e.source).length) leaks.set(v, `${e.type} value still present`);
+          if (this.#find(text, v, e).length) leaks.set(v, `${e.type} value still present`);
         }
         for (const part of this.#partsOf(e)) {
           const hit = [...text.matchAll(pattern(part))][0];
@@ -256,7 +256,7 @@ export class PrivacyVault {
       ok: leaks.size === 0,
       leaks: [...leaks].map(([value, reason]) => ({ value, reason })),
       allowedUnmasked: this.#entities
-        .filter((e) => e.allowed && strings.some((t) => [e.value, ...e.aliases, ...this.#partsOf(e)].some((v) => this.#find(t, v, e.source).length > 0)))
+        .filter((e) => e.allowed && strings.some((t) => [e.value, ...e.aliases, ...this.#partsOf(e)].some((v) => this.#find(t, v, e).length > 0)))
         .map((e) => e.value),
     };
   }
@@ -322,24 +322,25 @@ export class PrivacyVault {
     return parts.filter((p) => !protectedParts.has(p));
   }
 
-  #find(text: string, value: string, source: DetectionSource): { start: number; end: number }[] {
+  #find(text: string, value: string, e: Pick<Stored, 'source' | 'type'>): { start: number; end: number }[] {
     const run = (re: RegExp) => [...text.matchAll(re)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
     const hits = run(pattern(value));
-    // A person may highlight part of a word. Mask it anyway.
-    return hits.length === 0 && source === 'USER' ? run(pattern(value, false)) : hits;
+    // A person may highlight part of a word, and a reference may touch other
+    // characters. Plain words keep strict boundaries ("Aba" is not "Abandoned").
+    const loose = e.source === 'USER' || (!isNamed(e.type) && /\d/.test(value));
+    return hits.length === 0 && loose ? run(pattern(value, false)) : hits;
   }
 
   #spans(text: string): Span[] {
     const candidates: Span[] = [];
     for (const e of this.#entities) {
       const token = e.allowed ? null : e.token;
-      const values = [...[e.value, ...e.aliases].map((v) => ({ v, src: e.source }))];
-      for (const { v, src } of values) {
+      for (const v of [e.value, ...e.aliases]) {
         // A one-word alias that another masked name still uses is not freed by unmasking.
         if (e.allowed && isNamed(e.type) && nameParts(v).length > 0 && v !== e.value && !nameParts(v).every((p) => this.#partsOf(e).includes(p))) continue;
-        for (const hit of this.#find(text, v, src)) candidates.push({ ...hit, token });
+        for (const hit of this.#find(text, v, e)) candidates.push({ ...hit, token });
       }
-      for (const p of this.#partsOf(e)) for (const hit of this.#find(text, p, 'RULES')) candidates.push({ ...hit, token });
+      for (const p of this.#partsOf(e)) for (const hit of this.#find(text, p, { source: 'RULES', type: e.type })) candidates.push({ ...hit, token });
     }
     // Longest first. Array order (registration order) breaks ties.
     candidates.sort((a, b) => b.end - b.start - (a.end - a.start));
@@ -386,7 +387,7 @@ export class PrivacyVault {
     this.#occurrences = new Map();
     for (const s of spans) if (s.token) this.#occurrences.set(s.token, (this.#occurrences.get(s.token) ?? 0) + 1);
     for (const e of this.#entities) {
-      if (e.allowed) this.#occurrences.set(e.token, this.#find(this.#text, e.value, e.source).length);
+      if (e.allowed) this.#occurrences.set(e.token, this.#find(this.#text, e.value, e).length);
     }
   }
 }
