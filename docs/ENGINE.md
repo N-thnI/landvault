@@ -51,7 +51,7 @@ LandVault does not rely on the mode alone:
   phone numbers, and anything the rules recognise. It runs again just before a queued audit is sent.
 - A value the user unmasks is listed in the preview. It applies to that document only.
 - Tokens are not reused until `reset()`, so a queued report cannot be restored with another person's name.
-- The token map, unmask choices and queue live in IndexedDB. Document text is not stored.
+- The token map, unmask choices and queue live in IndexedDB. The engine does not store document text. The UI keeps the field form in this browser until reset.
 - Firestore gets a record only after the user confirms a send, and only if it passes a scan that ignores unmask choices.
 
 ## Valuation

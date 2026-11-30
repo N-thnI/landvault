@@ -11,13 +11,18 @@ export interface RuleMatch {
 
 /** Titles and company suffixes never identify anyone on their own. */
 const TITLES =
-  'mr mrs ms miss dr chief alhaji alhaja otunba engr barr barrister prof professor pastor rev reverend oba igwe eze mallam malam sir lady hon honourable esv surv arc prince princess esq elder madam mama papa pa baba iya nna nne deacon deaconess hrh'.split(
+  'mr mrs ms miss dr chief alhaji alhaja otunba engr barr barrister prof professor pastor rev reverend mallam malam sir lady hon honourable esv surv arc esq elder madam mama papa pa deacon deaconess hrh'.split(
     ' ',
   );
 const SUFFIXES =
   'ltd limited plc nig nigeria nigerian enterprises enterprise llp co company inc sons brothers ventures chambers properties property estate estates associates partners bank homes global international services service investment investments resources holdings group trust realty construction farms farm family clan kingdom compound heirs and the of for'.split(
     ' ',
   );
+/**
+ * Titles that are also ordinary names, such as the surname Eze. They are always treated
+ * as part of the name, because leaving one readable could leak a real surname.
+ */
+const TITLE_NAMES = '(?:Oba|OBA|Igwe|IGWE|Eze|EZE|Prince|PRINCE|Princess|PRINCESS|Baba|BABA|Iya|IYA|Nna|NNA|Nne|NNE)';
 /** Document words that look like names when capitalised. */
 const DOCUMENT_WORDS =
   'landlord tenant lessor lessee claimant claimants assignor assignee witness guarantor caretaker agent owner occupier party parties premises agreement tenancy lease deed assignment rent review term clause schedule whereas between now this that name address phone telephone tel email date signed signature sealed delivered presence occupation account number no plot block beacon beacons gps survey plan certificate occupancy title state local government area village community town street road notes site valuation report valuer surveyor lawyer solicitor missing unknown section article commencement payment termination notice covenants covenant repairs repair deposit use user subletting insurance dispute resolution governing law general provisions by in on at to from with is are shall may will must can agrees agreed covenants hereby further also not was her his their its he she they each any all if where when upon both said above named hereinafter hereby nin bvn mobile contact family community description property building bungalow borehole cocoa cassava plantain oil palm mature immature seedling trees crops next kin'.split(
@@ -201,6 +206,7 @@ const RULES: Rule[] = [
     ),
     name: true,
   },
+  { type: 'PERSON', confidence: 0.9, re: rx(`(?<!\\p{L})(${TITLE_NAMES}${S}${NAME})`), name: true },
   { type: 'PERSON', confidence: 0.9, re: rx(`(?<!\\p{L})${TITLED}+(${NAME})`), name: true },
   { type: 'PERSON', confidence: 0.88, re: rx(`\\b(?:Claimant|CLAIMANT|Owner)\\s*(?:\\d+|[Nn]ame)?\\s*[:\\-–]\\s*${TITLED}*(${NAME})`), name: true, claimant: true },
   {

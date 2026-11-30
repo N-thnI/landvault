@@ -71,6 +71,8 @@ export class PrivacyVault {
   #entities: Stored[] = [];
   #counters = new Map<string, number>();
   #masked = '' as MaskedText;
+  /** Entities seen in the current document. Others keep their tokens but claim nothing here. */
+  readonly #active = new Set<string>();
   #occurrences = new Map<string, number>();
 
   /**
@@ -80,7 +82,12 @@ export class PrivacyVault {
    */
   setText(text: string): void {
     for (const e of this.#entities) e.allowed = false;
+    this.#active.clear();
     this.#text = text;
+    // The same full name or number keeps its token. A shared first name proves nothing.
+    for (const e of this.#entities) {
+      if ([e.value, ...e.aliases].some((v) => v.length >= e.value.length && this.#find(text, v, { ...e, source: 'RULES' }).length > 0)) this.#active.add(e.id);
+    }
     this.#render();
   }
 
@@ -98,6 +105,7 @@ export class PrivacyVault {
   restore(snapshot: VaultSnapshot): void {
     this.#entities = structuredClone(snapshot.entities);
     this.#counters = new Map(snapshot.counters);
+    for (const e of this.#entities) this.#active.add(e.id);
     this.#render();
   }
 
@@ -127,15 +135,46 @@ export class PrivacyVault {
     const value = collapse(stripTitles(name)) || collapse(name);
     const key = value.toLowerCase();
     const known = this.#entities.find((e) => e.type === 'PERSON' && !used.has(e.token) && e.value.toLowerCase() === key);
-    if (known) return known.token;
+    if (known) {
+      this.#active.add(known.id);
+      this.#render();
+      return known.token;
+    }
     const token = this.#nextToken('CLAIMANT');
     this.#entities.push({ id: token.slice(1, -1), type: 'PERSON', value, aliases: [], token, source: 'RULES', allowed: false });
+    this.#active.add(token.slice(1, -1));
     this.#render();
     return token;
   }
 
   /** Run the rules until nothing they recognise is left in the masked text. */
   addRuleMatches(): void {
+    this.#runRules();
+    this.#recall();
+    this.#runRules();
+  }
+
+  /**
+   * Names known from an earlier document are masked here too. A full value keeps its token.
+   * A lone part ("Ngozi") may be someone else, so it gets a token of its own.
+   */
+  #recall(): void {
+    const found: NewEntity[] = [];
+    for (const e of this.#entities) {
+      if (this.#active.has(e.id)) continue;
+      const text = this.#masked.replace(TOKEN, '\u2022');
+      for (const v of [e.value, ...e.aliases]) {
+        if (this.#find(text, v, { ...e, source: 'RULES' }).length) found.push({ type: e.type, value: e.value, source: 'RULES' });
+      }
+      for (const part of this.#allParts(e)) {
+        const hit = [...text.matchAll(pattern(part))][0];
+        if (hit) found.push({ type: e.type, value: hit[0], source: 'RULES' });
+      }
+    }
+    if (found.length) this.add(found);
+  }
+
+  #runRules(): void {
     for (let pass = 0; pass < 4; pass++) {
       const source = pass === 0 ? this.#text : this.#withoutAllowed(this.#masked).replace(TOKEN, '\u2022');
       const hits = detect(source).filter((h) => h.value.trim());
@@ -292,6 +331,7 @@ export class PrivacyVault {
     const key = keyOf(item.type, value);
     const same = this.#entities.find((e) => [e.value, ...e.aliases].some((v) => keyOf(e.type, v) === key));
     if (same) {
+      this.#active.add(same.id);
       if (![same.value, ...same.aliases].some((v) => v.toLowerCase() === value.toLowerCase())) same.aliases.push(value);
       return same;
     }
@@ -300,7 +340,7 @@ export class PrivacyVault {
       const owner =
         parts.length > 0
           ? this.#entities.find((e) => {
-              if (e.type !== item.type) return false;
+              if (e.type !== item.type || !this.#active.has(e.id)) return false;
               const known = this.#allParts(e);
               return parts.every((p) => known.includes(p));
             })
@@ -314,6 +354,7 @@ export class PrivacyVault {
     const stored: Stored = { id: '', type: item.type, value, aliases: [], token: this.#nextToken(prefix), source: item.source, allowed: false };
     stored.id = stored.token.slice(1, -1);
     this.#entities.push(stored);
+    this.#active.add(stored.id);
     return stored;
   }
 
@@ -336,7 +377,7 @@ export class PrivacyVault {
   #partsOf(e: Stored): string[] {
     const parts = this.#allParts(e);
     if (!e.allowed) return parts;
-    const protectedParts = new Set(this.#entities.filter((x) => !x.allowed).flatMap((x) => this.#allParts(x)));
+    const protectedParts = new Set(this.#entities.filter((x) => !x.allowed && this.#active.has(x.id)).flatMap((x) => this.#allParts(x)));
     return parts.filter((p) => !protectedParts.has(p));
   }
 
@@ -352,6 +393,7 @@ export class PrivacyVault {
   #spans(text: string): Span[] {
     const candidates: Span[] = [];
     for (const e of this.#entities) {
+      if (!this.#active.has(e.id)) continue;
       const token = e.allowed ? null : e.token;
       for (const v of [e.value, ...e.aliases]) {
         // A one-word alias that another masked name still uses is not freed by unmasking.
@@ -380,9 +422,16 @@ export class PrivacyVault {
   }
 
   #apply(text: string, spans: Span[]): MaskedText {
+    // "Harbour Crest" is two parts of one name, so it becomes one token.
+    const merged: Span[] = [];
+    for (const s of spans) {
+      const last = merged.at(-1);
+      if (last && s.token && last.token === s.token && /^[ \t]*$/.test(text.slice(last.end, s.start))) merged[merged.length - 1] = { ...last, end: s.end };
+      else merged.push(s);
+    }
     let out = '';
     let at = 0;
-    for (const s of spans) {
+    for (const s of merged) {
       out += text.slice(at, s.start) + (s.token ?? text.slice(s.start, s.end));
       at = s.end;
     }

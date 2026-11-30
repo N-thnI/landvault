@@ -38,6 +38,11 @@ const cases: [EntityType, string, string][] = [
   ['PERSON', 'Witness: Zubelum Arodiogbu', 'Zubelum Arodiogbu'],
   ['PERSON', 'Zubelum Arodiogbu (hereinafter called', 'Zubelum Arodiogbu'],
   ['PERSON', 'seen by Ngozi yesterday', 'Ngozi'],
+  ['PERSON', 'presence of: Miss Ngozi Eze today', 'Ngozi Eze'],
+  ['PERSON', 'presence of: Mr. Zubelum Eze today', 'Zubelum Eze'],
+  ['PERSON', 'Witness: Zubelum Prince', 'Zubelum Prince'],
+  ['PERSON', 'met Prince Zubelum today', 'Prince Zubelum'],
+  ['PERSON', 'met Igwe Arodiogbu today', 'Igwe Arodiogbu'],
   ['COMPANY', 'by Harbour Crest Properties Nig Ltd today', 'Harbour Crest Properties Nig Ltd'],
   ['COMPANY', 'by Sunrise Farms Limited today', 'Sunrise Farms Limited'],
 ];

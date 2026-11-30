@@ -43,6 +43,13 @@ describe('masking', () => {
     expect(v.maskedText).toBe('[PHONE_01] or [PHONE_01]');
   });
 
+  it('turns adjacent parts of one name into one token', () => {
+    const text = 'Harbour Crest Properties Ltd. Harbour Crest may enter.';
+    const v = vault(text, { type: 'COMPANY', value: 'Harbour Crest Properties Ltd', source: 'RULES' });
+    expect(v.maskedText).toBe('[COMPANY_01]. [COMPANY_01] may enter.');
+    expect(v.rehydrate(v.maskedText)).toBe(text);
+  });
+
   it('masks what is left of a partly overlapping match', () => {
     const v = vault('12 Okafor Street', { type: 'ADDRESS', value: '12 Okafor', source: 'RULES' }, { type: 'OTHER', value: 'Okafor Street', source: 'RULES' });
     expect(v.maskedText).not.toMatch(/12|Okafor|Street/);
@@ -72,6 +79,44 @@ describe('masking', () => {
     expect(v.rehydrate(v.maskedText)).toBe(TENANCY);
     // Facts the cloud needs stay readable.
     for (const kept of ['N2,400,000.00', 'Two years', 'bungalow', 'seven days notice', 'TERMINATION']) expect(v.maskedText).toContain(kept);
+  });
+});
+
+describe('names that are also titles', () => {
+  it.each(['Ngozi Eze', 'Adaobi Igwe', 'Musa Baba', 'Prince Okafor'])('%s is masked in full, and its parts are scanned', (name) => {
+    const v = vault(`Signed: ${name}. Later, ${name.split(' ')[1]} left.`);
+    v.claimant(name, new Set());
+    v.addRuleMatches();
+    for (const part of name.split(' ')) {
+      expect(v.maskedText).not.toContain(part);
+      expect(v.leakScan(JSON.stringify({ t: `met ${part} there` })).ok).toBe(false);
+    }
+  });
+});
+
+describe('a second document', () => {
+  it('does not give one person another person’s token', () => {
+    const v = vault('Ngozi Balogun', person('Ngozi Balogun'));
+    v.setText('Miss Ngozi Eze signed. Ngozi left.');
+    v.addRuleMatches();
+    expect(v.maskedText).toBe('Miss [PERSON_01] signed. [PERSON_01] left.');
+    expect(v.rehydrate('[PERSON_01]')).toBe('Ngozi Eze');
+    expect(v.rehydrate('[CLAIMANT_01]')).toBe('Ngozi Balogun');
+  });
+
+  it('still masks a lone name it knows, without guessing whose it is', () => {
+    const v = vault('Zubelum Arodiogbu', person('Zubelum Arodiogbu'));
+    v.setText('the keys are with zubelum next door');
+    v.addRuleMatches();
+    expect(v.maskedText).toBe('the keys are with [PERSON_01] next door');
+    expect(v.rehydrate('[PERSON_01]')).toBe('zubelum');
+  });
+
+  it('keeps the token of the same full name or number', () => {
+    const v = vault('Zubelum Arodiogbu SC/1234', person('Zubelum Arodiogbu'), { type: 'BEACON', value: 'SC/1234', source: 'RULES' });
+    v.setText('seen by Zubelum Arodiogbu at SC/1234');
+    v.addRuleMatches();
+    expect(v.maskedText).toBe('seen by [CLAIMANT_01] at [BEACON_01]');
   });
 });
 
